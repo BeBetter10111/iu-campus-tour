@@ -5,7 +5,7 @@ from OpenGL.GL import (
     glCreateShader, glShaderSource, glCompileShader, glGetShaderiv, glGetShaderInfoLog,
     glCreateProgram, glAttachShader, glLinkProgram, glGetProgramiv, glGetProgramInfoLog,
     glDeleteShader, glUniformMatrix3fv, glUseProgram, glGetUniformLocation,
-    glUniformMatrix4fv, glUniform3f, glUniform1f, glUniform1i,
+    glUniformMatrix4fv, glUniform3f, glUniform4f, glUniform1f, glUniform1i,
     GL_VERTEX_SHADER, GL_FRAGMENT_SHADER, GL_COMPILE_STATUS, GL_LINK_STATUS, GL_TRUE,
 )
 
@@ -68,5 +68,6 @@ class Shader:
         glUniformMatrix3fv(self._loc(name), 1, GL_TRUE, np.ascontiguousarray(m, dtype=np.float32))
 
     def set_vec3(self, name, x, y, z): glUniform3f(self._loc(name), x, y, z)
+    def set_vec4(self, name, x, y, z, w): glUniform4f(self._loc(name), x, y, z, w)
     def set_float(self, name, v): glUniform1f(self._loc(name), v)
     def set_int(self, name, v): glUniform1i(self._loc(name), v)

@@ -1,11 +1,14 @@
+"""Moving cars and pedestrians on the road graph, plus parked cars (pure logic; meshes at the end)."""
+
 import math
 from collections import defaultdict
 
 import numpy as np
 
 from graphics.mesh import _BOX_FACES
-from scene.geometry2d import point_in_edges, dist_to_edges, circle_hits_rings
-from scene.tour_route import build_graph
+from graphics.roads import merge_meshes
+from scene.geometry2d import point_in_edges, dist_to_edges, circle_hits_rings, rings_to_edges
+from scene.tour_route import _key, build_graph
 
 CAR_KINDS = {"service", "residential", "tertiary", "tertiary_link", "unclassified"}
 PED_KINDS = {"footway", "path", "pedestrian", "cycleway", "track", "service"}
@@ -25,8 +28,8 @@ DODGE_SPEED = 2.2                 # m/s sideways while stepping out of the way
 TREE_CLEARANCE = {"tree": 1.2, "small": 1.0, "palm": 1.0, "shrub": 1.1}
 WALL_CLEARANCE = 0.5
 
-DEFAULTS = {"enabled": True, "cars":30, "pedestrians": 100, "parked_cars": 30,
-            "car_speed": 6.0, "ped_speed": 1.3, "seed":2000}
+DEFAULTS = {"enabled": True, "cars": 30, "pedestrians": 100, "parked_cars": 30,
+            "car_speed": 6.0, "ped_speed": 1.3, "seed": 2000}
 
 # palette
 PALETTE = [  # (r, g, b) 0-255, index = position
@@ -74,7 +77,7 @@ def _near(blockers, x, z, margin=0.0):
             if x0 - margin <= x <= x1 + margin and z0 - margin <= z <= z1 + margin]
 
 
-# meshes
+# ------------------------------------------------------------------ meshes
 def _part(cx, cy, cz, sx, sy, sz, colour):
     """One axis-aligned box (centre + size) painted with a single palette colour."""
     size = np.array([sx, sy, sz], np.float32)
@@ -91,15 +94,6 @@ def _part(cx, cy, cz, sx, sy, sz, colour):
     return np.array(verts, np.float32), np.array(idx, np.uint32)
 
 
-def _merge(parts):
-    verts, idx, off = [], [], 0
-    for v, i in parts:
-        verts.append(v)
-        idx.append(i + off)
-        off += len(v)
-    return np.vstack(verts), np.concatenate(idx)
-
-
 def car_arrays(body=0):
     """Car facing +X (length 4.2, width 1.8, height 1.45)."""
     parts = [_part(0, 0.60, 0, 4.2, 0.62, 1.8, body),
@@ -111,7 +105,7 @@ def car_arrays(body=0):
     for sz in (-0.65, 0.65):
         parts.append(_part(2.1, 0.68, sz, 0.06, 0.16, 0.30, 10))
         parts.append(_part(-2.1, 0.68, sz, 0.06, 0.16, 0.30, 11))
-    return _merge(parts)
+    return merge_meshes(parts)
 
 
 def person_arrays(shirt=16, trousers=14, hair=13):
@@ -120,10 +114,10 @@ def person_arrays(shirt=16, trousers=14, hair=13):
              _part(0, 1.10, 0, 0.26, 0.64, 0.42, shirt),
              _part(0, 1.08, -0.28, 0.14, 0.58, 0.12, shirt), _part(0, 1.08, 0.28, 0.14, 0.58, 0.12, shirt),
              _part(0, 1.55, 0, 0.24, 0.24, 0.24, 12), _part(-0.02, 1.70, 0, 0.27, 0.10, 0.27, hair)]
-    return _merge(parts)
+    return merge_meshes(parts)
 
 
-# road graph
+# ------------------------------------------------------------------ road graph
 def _segment_clear(a, b, blockers, step=1.5):
     """True if no sample along a-b is inside (or touching) any blocker footprint."""
     n = max(2, int(math.hypot(b[0] - a[0], b[1] - a[1]) / step) + 1)
@@ -151,7 +145,7 @@ def usable_graph(roads, kinds, blockers, bounds=None):
     return out
 
 
-# agents
+# ------------------------------------------------------------------ agents
 class Agent:
     """Walks along graph edges on the right-hand lane. Pure data + update logic."""
 
@@ -163,8 +157,6 @@ class Agent:
         self.speed = 0.0
         self.lane, self.radius, self.length, self.top = lane, radius, length, top
         self.variant = colour_variant
-        self.x = self.z = 0.0
-        self.yaw = 0.0#
         self.phase = rng.uniform(0, 6.28)
         self.wait = 0.0
         self.ghost = 0.0
@@ -190,18 +182,14 @@ class Agent:
         if self.widths is not None:
             self.half_width = 0.5 * self.widths.get((a, b), 2.8)
 
-    def _target(self):
-        dx, dz = self._dir
-        rx, rz = -dz, dx          # right-hand side of travel (y up); positive lane = keep right
-        off = self.lane + self.dodge
-        px = self.node[0] + dx * self.s + rx * off
-        pz = self.node[1] + dz * self.s + rz * off
-        return px, pz
-
     def _lateral_point(self, off):
-        """World point at lateral offset ``off`` (from the edge centre line) at the current ``s``."""
+        """World point at lateral offset ``off`` (+ = right of travel) from the edge centre line at ``s``."""
         dx, dz = self._dir
         return (self.node[0] + dx * self.s - dz * off, self.node[1] + dz * self.s + dx * off)
+
+    def _target(self):
+        """Where the agent should be: its lane (keep right) plus any dodge offset."""
+        return self._lateral_point(self.lane + self.dodge)
 
     def circles(self):
         """Collision circles (x, z, r): one for a person, two for a car."""
@@ -460,7 +448,7 @@ def edge_widths(roads, kinds, widths=None):
         if k not in kinds:
             continue
         for p, q in zip(r["points"], r["points"][1:]):
-            k1, k2 = (round(p[0], 2), round(p[1], 2)), (round(q[0], 2), round(q[1], 2))
+            k1, k2 = _key(p), _key(q)
             out[(k1, k2)] = out[(k2, k1)] = max(out.get((k1, k2), 0.0), w_of.get(k, 2.8))
     return out
 
@@ -475,7 +463,7 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
     for r in roads:
         if r.get("kind") in CAR_KINDS:
             for p, q in zip(r["points"], r["points"][1:]):
-                k1, k2 = (round(p[0], 2), round(p[1], 2)), (round(q[0], 2), round(q[1], 2))
+                k1, k2 = _key(p), _key(q)
                 kind_of[(k1, k2)] = kind_of[(k2, k1)] = r["kind"]
 
     def car_lane(a, b):
@@ -493,7 +481,7 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
     return TrafficSystem(cars + peds, blockers, trees)
 
 
-# parked cars
+# ------------------------------------------------------------------ parked cars
 def roof_columns(polygon, spacing):
     """Column centres of a roofed car park (same layout rule as the roof builder)."""
     poly = np.asarray(polygon, float)
@@ -506,7 +494,6 @@ def roof_columns(polygon, spacing):
 
 def parked_car_spots(polygon, gates, rng, limit, columns=()):
     """Grid of parking spots inside a polygon, away from the border, gates and roof columns."""
-    from scene.geometry2d import rings_to_edges
     poly = np.asarray(polygon, float)
     edges = rings_to_edges([poly])
     lo, hi = poly.min(axis=0), poly.max(axis=0)
@@ -527,7 +514,7 @@ def parked_car_spots(polygon, gates, rng, limit, columns=()):
     return spots[:limit]
 
 
-# scene hookup (needs GL)
+# ------------------------------------------------------------------ scene hookup (needs GL)
 def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
     """Add parked cars + moving cars/pedestrians to ``scene``. Never raises into the caller."""
     from graphics.mesh import Mesh

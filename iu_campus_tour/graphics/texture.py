@@ -86,7 +86,7 @@ class Cubemap:
         for name in cls.FACE_NAMES:
             path = next((p for p in (folder / f"{name}.jpg", folder / f"{name}.png") if p.exists()), None)
             if path is None:
-                print(f"[Skybox] Thiếu '{name}' trong {folder} -> dùng bầu trời procedural")
+                print(f"[Skybox] Missing '{name}' in {folder} -> using procedural sky")
                 return cls.procedural()
             faces.append(np.asarray(Image.open(path).convert("RGB")))
         return cls(faces)

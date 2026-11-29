@@ -2,12 +2,12 @@
 then smoothed and pushed away from buildings."""
 
 import heapq
-import json
 import math
 from collections import defaultdict
 
 import numpy as np
 
+from scene.data import load_json
 from scene.geometry2d import nearest_on_edges, point_in_edges
 
 ALLOWED_KINDS = {"service", "footway", "path", "pedestrian", "residential", "cycleway", "unclassified", "track"}
@@ -153,8 +153,7 @@ def min_clearance(points, obstacles):
 
 
 def load_tour_spec(path):
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    return load_json(path)
 
 
 def _route_through_stops(adj, stops, snaps):
@@ -193,7 +192,7 @@ def build_tour(roads, spec, obstacles, eye_height=1.7, waypoint_spacing=7.0):
             k, d = snap_to_graph(adj, st["snap"])
             snaps[i] = k
             if d > 15.0:
-                warnings.append(f"điểm dừng '{st.get('name', i)}' cách đường gần nhất {d:.0f} m (kiểm tra tọa độ)")
+                warnings.append(f"Stop '{st.get('name', i)}' is {d:.0f} m from the nearest road (check coordinates)")
 
     route, marks = _route_through_stops(adj, stops, snaps)
 
@@ -217,9 +216,9 @@ def build_tour(roads, spec, obstacles, eye_height=1.7, waypoint_spacing=7.0):
     Rf = np.array(route, dtype=np.float64)
     cum_route = np.concatenate([[0.0], np.cumsum(np.hypot(*(Rf[1:] - Rf[:-1]).T))])
     total_route = max(cum_route[-1] + float(np.hypot(*(Rf[0] - Rf[-1]))), 1e-9)
-    stop_progress = [(st.get("name", f"Điểm {i + 1}"), float(cum_route[min(marks[i], len(Rf) - 1)] / total_route))
+    stop_progress = [(st.get("name", f"Stop {i + 1}"), float(cum_route[min(marks[i], len(Rf) - 1)] / total_route))
                      for i, st in enumerate(stops)]
     if cl < clearance - 0.25:
-        warnings.append(f"tuyến còn cách tường {cl:.2f} m (< {clearance} m mong muốn); kiểm tra lại điểm dừng")
+        warnings.append(f"Route is {cl:.2f} m from a wall (< {clearance} m desired); check the stops")
     return {"waypoints": waypoints, "length": total, "clearance": cl, "stops": stop_progress,
             "warnings": warnings, "dense": dense}

@@ -27,6 +27,7 @@ ASPHALT_TILE = 4.0
 MARKED_TILE = 8.0
 PAVING_TILE = 2.0
 CONCRETE_TILE = 4.0
+SIDEWALK_TILE = 2.0
 
 
 def _load_image(name, mode, tag=None):
@@ -36,7 +37,7 @@ def _load_image(name, mode, tag=None):
         if path.exists():
             img = Image.open(path).convert(mode).convert("RGBA")
             if tag:
-                print(f"[{tag}] {name.split('_', 1)[1]}: dùng ảnh thật {path.name}")
+                print(f"[{tag}] {name.split('_', 1)[1]}: using real image {path.name}")
             # Flip vertically because OpenGL texture row 0 starts at the bottom.
             return np.asarray(img.transpose(Image.Transpose.FLIP_TOP_BOTTOM))
     return None
@@ -167,6 +168,13 @@ def asphalt_array(size=256, marked=False, seed=11):
     return img
 
 
+def crossing_array(size=64):
+    """Zebra crossing: one 1 m period across the street = 0.5 m white bar + 0.5 m asphalt."""
+    img = asphalt_array(size=size, seed=13)
+    img[:, : size // 2, :3] = np.clip(img[:, : size // 2, :3].astype(int) + 165, 0, 236).astype(np.uint8)
+    return img
+
+
 def paving_array(size=256, seed=5):
     """Generate a paving-slab texture array."""
     rng = np.random.default_rng(seed)
@@ -190,9 +198,34 @@ def concrete_array(size=256, seed=3):
     return _to_rgba(rgb)
 
 
+def sidewalk_array(size=256, seed=9):
+    """Generate a terracotta pavement texture with the scroll pattern common on Vietnamese sidewalks."""
+    rng = np.random.default_rng(seed)
+    cells = 8
+    step = size // cells
+    img = Image.new("RGB", (size, size), (176, 100, 94))
+    d = ImageDraw.Draw(img)
+    for cy in range(cells):
+        for cx in range(cells):
+            x0, y0 = cx * step, cy * step
+            shade = int(rng.normal(0, 4))
+            base = (178 + shade, 102 + shade, 96 + shade)
+            d.rectangle((x0, y0, x0 + step, y0 + step), fill=base)
+            light = (198 + shade, 128 + shade, 118 + shade)
+            flip = (cx + cy) % 2
+            box = (x0 - step // 2, y0 - step // 2, x0 + step // 2, y0 + step // 2) if flip else \
+                  (x0 + step // 2, y0 + step // 2, x0 + step * 3 // 2, y0 + step * 3 // 2)
+            d.arc(box, 0, 360, fill=light, width=2)
+            inner = tuple(v + (step // 6 if k < 2 else -step // 6) for k, v in enumerate(box))
+            d.arc(inner, 0, 360, fill=light, width=1)
+            d.rectangle((x0, y0, x0 + step - 1, y0 + step - 1), outline=(150, 82, 78))
+    arr = np.asarray(img, dtype=np.float64) + _periodic_noise(size, 0.4, rng)[..., None] * 3
+    return _to_rgba(arr)
+
+
 _GROUND = {"grass": grass_array, "asphalt": asphalt_array,
            "asphalt_marked": lambda: asphalt_array(marked=True), "paving": paving_array,
-           "concrete": concrete_array}
+           "concrete": concrete_array, "crossing": crossing_array, "sidewalk": sidewalk_array}
 _ground_cache = {}
 
 

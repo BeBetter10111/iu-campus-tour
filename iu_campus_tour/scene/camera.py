@@ -12,7 +12,7 @@ class FirstPersonCamera:
         self.position = np.array(position, dtype=np.float32)
         self.yaw = yaw          # degrees, 0 = +X, -90 = -Z
         self.pitch = pitch      # degrees, clamped to +-89
-        self.fly_mode = False   # free flight (no gravity, E/Q up/down)
+        self.fly_mode = False   # free flight (E/SPACE up, Q/Ctrl down)
         self._update_vectors()
 
     def _update_vectors(self):
@@ -29,8 +29,8 @@ class FirstPersonCamera:
         self.pitch = max(-89.0, min(89.0, self.pitch - dy * config.MOUSE_SENSITIVITY))
         self._update_vectors()
 
-    def _move(self, keys, dt, vertical):
-        """Movement for one frame from WASD (plus E/Q when `vertical`)."""
+    def _move(self, keys, dt, flying):
+        """Movement for one frame from WASD; when `flying`, also up/down and faster."""
         speed = config.RUN_SPEED if keys[pygame.K_LSHIFT] else config.WALK_SPEED
         forward = self.front if self.fly_mode else m3d.normalize([self.front[0], 0.0, self.front[2]])
         move = np.zeros(3, dtype=np.float32)
@@ -42,18 +42,22 @@ class FirstPersonCamera:
             move += self.right
         if keys[pygame.K_a]:
             move -= self.right
-        if vertical:
-            move[1] += keys[pygame.K_e] - keys[pygame.K_q]
+        if flying:
+            if keys[pygame.K_e] or keys[pygame.K_SPACE]:
+                move[1] += 1.0
+            if keys[pygame.K_q] or keys[pygame.K_LCTRL]:
+                move[1] -= 1.0
+            speed *= getattr(config, "FLY_SPEED_MULT", 2.0)
         length = np.linalg.norm(move)
         return move / length * speed * dt if length > 0 else move
 
     def get_move_delta(self, keys, dt):
         """Desired displacement this frame (collision is applied by the caller)."""
-        return self._move(keys, dt, vertical=self.fly_mode)
+        return self._move(keys, dt, flying=self.fly_mode)
 
     def process_keyboard(self, keys, dt):
         """Move directly without collision, staying at eye height unless flying."""
-        self.position += self._move(keys, dt, vertical=False)
+        self.position += self._move(keys, dt, flying=False)
         if not self.fly_mode:
             self.position[1] = config.EYE_HEIGHT
 

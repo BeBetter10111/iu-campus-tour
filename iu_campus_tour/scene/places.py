@@ -1,14 +1,13 @@
-import json
 import math
 
 import numpy as np
 
+from scene.data import load_json
+
 
 def load_places(path):
-    if not path.exists():
-        return []
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f).get("places", [])
+    """List of places from places.json ([] if the file is missing)."""
+    return load_json(path).get("places", []) if path.exists() else []
 
 
 def place_in_view(places, pos, front, max_dist=120.0, slack_deg=5.0):

@@ -1,6 +1,6 @@
 import numpy as np
 
-from scene.geometry2d import nearest_on_edges, point_in_edges
+from scene.geometry2d import densify, nearest_on_edges, point_in_edges
 
 WIDE_KINDS_CLEARANCE = 1.4   # asphalt edge to wall: room for a kerb and a 1.2 m sidewalk
 NARROW_CLEARANCE = 0.4       # same for footways / paths
@@ -8,16 +8,6 @@ MAX_PUSH = 3.5               # a vertex that must move further than this is cut 
 STEP = 2.0                   # resampling step (m)
 MIN_RUN = 3.0                # shortest piece worth keeping (m)
 ITERATIONS = 6
-
-
-def _densify(points, step):
-    pts = np.asarray(points, dtype=np.float64)
-    out = [pts[0]]
-    for a, b in zip(pts[:-1], pts[1:]):
-        n = max(int(np.ceil(np.hypot(*(b - a)) / step)), 1)
-        for k in range(1, n + 1):
-            out.append(a + (b - a) * k / n)
-    return np.array(out)
 
 
 def _probe(p, per_building, all_edges):
@@ -34,7 +24,7 @@ def _near_any(pts, boxes, margin):
 
 def fit_road(points, clearance, per_building, all_edges, max_push=MAX_PUSH, step=STEP):
     """Fit one polyline; returns a list of polylines (possibly empty)."""
-    P = _densify(points, step)
+    P = densify(points, step)
     n = len(P)
     removed = np.zeros(n, bool)
     for _ in range(ITERATIONS):
@@ -120,8 +110,8 @@ def fit_roads(roads, styles, obstacle_edges, max_push=MAX_PUSH):
             continue
         checked += 1
         pieces = fit_road(pts, clearance, obstacle_edges, all_edges, max_push)
-        if len(pieces) == 1 and len(pieces[0]) == len(_densify(pts, STEP)) and \
-                np.allclose(pieces[0], _densify(pts, STEP), atol=1e-6):
+        if len(pieces) == 1 and len(pieces[0]) == len(densify(pts, STEP)) and \
+                np.allclose(pieces[0], densify(pts, STEP), atol=1e-6):
             out.append(r)
             continue
         old_len = float(np.hypot(*np.diff(pts, axis=0).T).sum())

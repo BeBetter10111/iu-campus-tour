@@ -82,3 +82,9 @@ def merge_meshes(parts):
         idx.append(i + offset)
         offset += len(v)
     return np.vstack(verts).astype(np.float32), np.concatenate(idx).astype(np.uint32)
+
+
+def quad_flat(corners, y):
+    """Flat upward-facing quad from 4 corners ``(x, z, u, v)`` given in order around the quad."""
+    verts = np.array([[x, y, z, 0, 1, 0, u, v] for x, z, u, v in corners], np.float32)
+    return orient_outward(verts, np.array([0, 1, 2, 0, 2, 3], np.uint32))

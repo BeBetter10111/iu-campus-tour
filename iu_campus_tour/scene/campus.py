@@ -13,7 +13,7 @@ def _texture(filename, color_a, color_b):
     path = config.TEXTURE_DIR / filename
     if path.exists():
         return Texture.from_file(path)
-    print(f"[Texture] Không thấy {filename} -> dùng texture caro tạm")
+    print(f"[Texture] Could not find {filename} -> using a temporary checker texture")
     return Texture.checker(color_a=color_a, color_b=color_b)
 
 
@@ -21,24 +21,35 @@ def _optional(path, loader):
     return loader(path) if path.exists() else None
 
 
-def build_campus():
-    """Build the real campus from OSM data, falling back to a small test scene."""
+def build_campus(strict=False):
+    """Build the real campus from OSM data.
+
+    Without data (or on an error) a small test scene is returned, with a warning in
+    ``scene.warnings``; with ``strict`` the error is raised instead."""
     data_path = DATA_DIR / "campus_osm.json"
-    if not data_path.exists():
-        print(f"[Campus] Chưa có {data_path.name} (chạy tools/fetch_osm.py) -> dùng cảnh thử nghiệm")
-        return build_test_campus()
-    try:
-        from scene.osm_campus import load_json, load_overrides, build_campus_from_osm
-        from scene.tour_route import load_tour_spec
-        return build_campus_from_osm(load_json(data_path),
-                                     load_overrides(DATA_DIR / "building_overrides.json"),
-                                     ground_texture=_optional(config.TEXTURE_DIR / "ground.jpg", Texture.from_file),
-                                     tour_spec=_optional(DATA_DIR / "tour.json", load_tour_spec),
-                                     landscape=_optional(DATA_DIR / "landscape.json", load_json))
-    except Exception:
-        print("[Campus] Lỗi khi nạp dữ liệu OSM -> dùng cảnh thử nghiệm:")
-        traceback.print_exc()
-        return build_test_campus()
+    if data_path.exists():
+        try:
+            from scene.osm_campus import load_json, load_overrides, build_campus_from_osm
+            from scene.tour_route import load_tour_spec
+            return build_campus_from_osm(load_json(data_path),
+                                         load_overrides(DATA_DIR / "building_overrides.json"),
+                                         ground_texture=_optional(config.TEXTURE_DIR / "ground.jpg", Texture.from_file),
+                                         tour_spec=_optional(DATA_DIR / "tour.json", load_tour_spec),
+                                         landscape=_optional(DATA_DIR / "landscape.json", load_json))
+        except Exception:
+            if strict:
+                raise
+            print("[Campus] Error loading OSM data -> using test scene:")
+            traceback.print_exc()
+            warning = "WARNING: OSM data error; using test scene"
+    else:
+        if strict:
+            raise FileNotFoundError(data_path)
+        print(f"[Campus] Missing {data_path.name} (run tools/fetch_osm.py) -> using test scene")
+        warning = f"WARNING: missing {data_path.name}; using test scene"
+    scene = build_test_campus()
+    scene.warnings = [warning]
+    return scene
 
 
 def build_test_campus():
