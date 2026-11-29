@@ -1,22 +1,30 @@
+"""Flat ground meshes (road strips, filled polygons) and small mesh utilities."""
+
 import numpy as np
 
-from graphics.extrude import triangulate
+from graphics.extrude import dedupe, flat_polygon
 
-MITER_LIMIT = 2.0    
+MITER_LIMIT = 2.0
 
 
-def _dedupe(points, tol=0.05):
-    pts = []
-    for p in np.asarray(points, dtype=np.float64):
-        if not pts or np.hypot(*(p - pts[-1])) >= tol:
-            pts.append(p)
-    return np.array(pts)
+def orient_outward(verts, idx):
+    """Flip triangle winding if most triangles disagree with the vertex normals."""
+    tri = verts[idx.reshape(-1, 3)]
+    geo = np.cross(tri[:, 1, :3] - tri[:, 0, :3], tri[:, 2, :3] - tri[:, 0, :3])
+    if len(geo) and np.median((geo * tri[:, 0, 3:6]).sum(axis=1)) < 0:
+        idx = idx.reshape(-1, 3)[:, [0, 2, 1]].reshape(-1)
+    return verts, idx
+
+
+def _drop_closing_point(P):
+    return P[:-1] if len(P) > 2 and np.hypot(*(P[0] - P[-1])) < 0.05 else P
 
 
 def polyline_strip(points, width, y, tile, full_width=False, closed=False):
-    P = _dedupe(points)
-    if closed and len(P) > 2 and np.hypot(*(P[0] - P[-1])) < 0.05:
-        P = P[:-1]
+    """Build a flat strip of `width` along a polyline (mitred corners)."""
+    P = dedupe(points, 0.05)
+    if closed:
+        P = _drop_closing_point(P)
     n = len(P)
     if n < 2:
         return None
@@ -31,57 +39,40 @@ def polyline_strip(points, width, y, tile, full_width=False, closed=False):
         if closed:
             n0, n1 = nrm[i - 1], nrm[i]
         else:
-            n0 = nrm[i - 1] if i > 0 else nrm[0]
-            n1 = nrm[i] if i < n - 1 else nrm[-1]
+            n0, n1 = nrm[max(i - 1, 0)], nrm[min(i, n - 2)]
         denom = 1.0 + float(n0 @ n1)
-        m = n1 if denom < 1e-6 else (n0 + n1) / denom
+        m = n1 if denom < 1e-6 else (n0 + n1) / denom   # U-turn: no miter
         ln = float(np.hypot(*m))
         miter[i] = m * (MITER_LIMIT / ln) if ln > MITER_LIMIT else m
 
+    left, right = P + miter * width / 2, P - miter * width / 2
+    if closed:  # repeat the first column so the texture wraps around the ring
+        left, right = np.vstack([left, left[:1]]), np.vstack([right, right[:1]])
     cum = np.concatenate([[0.0], np.cumsum(length)])
-    count = n + 1 if closed else n
-    left = np.vstack([P + miter * width / 2, (P[0] + miter[0] * width / 2)[None]])[:count]
-    right = np.vstack([P - miter * width / 2, (P[0] - miter[0] * width / 2)[None]])[:count]
+    u_l, u_r = (0.0, 1.0) if full_width else (0.5 + width / 2 / tile, 0.5 - width / 2 / tile)
 
-    if full_width:
-        u_l, u_r = 0.0, 1.0
-    else:
-        u_l, u_r = 0.5 + width / 2 / tile, 0.5 - width / 2 / tile
     verts = []
-    for i in range(count):
+    for i in range(len(left)):
         v = cum[i] / tile
         verts.append([left[i, 0], y, left[i, 1], 0, 1, 0, u_l, v])
         verts.append([right[i, 0], y, right[i, 1], 0, 1, 0, u_r, v])
-    verts = np.array(verts, np.float32)
-
     idx = []
-    for i in range(count - 1):
-        a, b, c, e = 2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3        # L_i, R_i, L_{i+1}, R_{i+1}
+    for i in range(len(left) - 1):
+        a, b, c, e = 2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3   # L_i, R_i, L_i+1, R_i+1
         idx += [a, b, c, b, e, c]
-    idx = np.array(idx, np.uint32).reshape(-1, 3)
-
-    tri = verts[idx][:, :, :3]
-    ny = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])[:, 1]
-    if len(ny) and np.median(ny) < 0:
-        idx = idx[:, [0, 2, 1]]
-    return verts, idx.reshape(-1)
+    return orient_outward(np.array(verts, np.float32), np.array(idx, np.uint32))
 
 
 def polygon_flat(ring, y, tile):
-    ring = _dedupe(ring)
-    if len(ring) > 2 and np.hypot(*(ring[0] - ring[-1])) < 0.05:
-        ring = ring[:-1]
+    """Upward-facing filled polygon (parking lots, paved areas)."""
+    ring = _drop_closing_point(dedupe(ring, 0.05))
     if len(ring) < 3:
         return None
-    tris, _ = triangulate(ring)
-    verts = np.array([[x, y, z, 0, 1, 0, x / tile, z / tile] for x, z in ring], np.float32)
-    idx = []
-    for i0, i1, i2 in tris:
-        idx += [i0, i2, i1]                 
-    return verts, np.array(idx, np.uint32)
+    return flat_polygon(ring, y, tile)
 
 
 def merge_meshes(parts):
+    """Concatenate (verts, idx) pairs into one mesh; None entries are skipped."""
     parts = [p for p in parts if p is not None]
     if not parts:
         return None
@@ -91,3 +82,9 @@ def merge_meshes(parts):
         idx.append(i + offset)
         offset += len(v)
     return np.vstack(verts).astype(np.float32), np.concatenate(idx).astype(np.uint32)
+
+
+def quad_flat(corners, y):
+    """Flat upward-facing quad from 4 corners ``(x, z, u, v)`` given in order around the quad."""
+    verts = np.array([[x, y, z, 0, 1, 0, u, v] for x, z, u, v in corners], np.float32)
+    return orient_outward(verts, np.array([0, 1, 2, 0, 2, 3], np.uint32))

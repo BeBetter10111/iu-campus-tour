@@ -11,6 +11,8 @@ LANDING = 0.9
 
 
 class Stair:
+    """Straight stairs leading out from a raised doorway: a landing at the door, then steps down."""
+
     def __init__(self, center, normal, width, lift):
         """Initialize a staircase centered on a doorway."""
         self.c = np.asarray(center, dtype=np.float64)
@@ -23,6 +25,7 @@ class Stair:
         self.depth = LANDING + (self.steps - 1) * TREAD
 
     def _bounds(self, j):
+        """Start/end distance from the door of step j (0 = landing)."""
         if j == 0:
             return -0.02, LANDING
         return LANDING + (j - 1) * TREAD, LANDING + j * TREAD

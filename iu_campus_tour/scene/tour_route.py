@@ -1,10 +1,13 @@
+"""Automatic guided-tour route: shortest paths between stops along the road graph,
+then smoothed and pushed away from buildings."""
+
 import heapq
-import json
 import math
 from collections import defaultdict
 
 import numpy as np
 
+from scene.data import load_json
 from scene.geometry2d import nearest_on_edges, point_in_edges
 
 ALLOWED_KINDS = {"service", "footway", "path", "pedestrian", "residential", "cycleway", "unclassified", "track"}
@@ -32,6 +35,7 @@ def build_graph(roads, allowed=ALLOWED_KINDS):
 
 
 def snap_to_graph(adj, xz):
+    """Insert the closest point on any edge as a new node; return (node, distance)."""
     px, pz = float(xz[0]), float(xz[1])
     best = (np.inf, None, None, None)
     for a, nbrs in adj.items():
@@ -59,6 +63,7 @@ def snap_to_graph(adj, xz):
 
 
 def shortest_path(adj, src, dst):
+    """Dijkstra; returns the list of nodes from src to dst."""
     dist, prev = {src: 0.0}, {}
     heap = [(0.0, src)]
     while heap:
@@ -81,8 +86,8 @@ def shortest_path(adj, src, dst):
     return path[::-1]
 
 
-# Path smoothing, resampling
 def resample(points, spacing, closed=True):
+    """Evenly spaced points along a polyline."""
     P = np.asarray(points, dtype=np.float64)
     if closed:
         P = np.vstack([P, P[:1]])
@@ -95,6 +100,7 @@ def resample(points, spacing, closed=True):
 
 
 def smooth(points, window, spacing, closed=True):
+    """Moving average over about `window` metres."""
     k = max(int(round(window / spacing)) // 2, 1)
     P = np.asarray(points, dtype=np.float64)
     out = np.zeros_like(P)
@@ -109,6 +115,7 @@ def smooth(points, window, spacing, closed=True):
 
 
 def _push_once(P, obstacles, clearance):
+    """Move points that are inside or too close to an obstacle out to `clearance`."""
     moved = False
     for i in range(len(P)):
         x, z = P[i]
@@ -146,24 +153,14 @@ def min_clearance(points, obstacles):
 
 
 def load_tour_spec(path):
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    return load_json(path)
 
 
-def build_tour(roads, spec, obstacles, eye_height=1.7, waypoint_spacing=7.0):
-    warnings = []
-    adj = build_graph(roads)
-    stops = spec["stops"]
-    snaps = {}
-    for i, st in enumerate(stops):
-        if "snap" in st:
-            k, d = snap_to_graph(adj, st["snap"])
-            snaps[i] = k
-            if d > 15.0:
-                warnings.append(f"điểm dừng '{st.get('name', i)}' cách đường gần nhất {d:.0f} m (kiểm tra tọa độ)")
+def _route_through_stops(adj, stops, snaps):
+    """Concatenate road paths between snapped stops and literal 'free' points.
 
-    route, marks = [], []
-    prev_node = None
+    Returns (route points, index of each stop in the route)."""
+    route, marks, prev_node = [], [], None
     for i, st in enumerate(stops):
         if "snap" in st:
             node = snaps[i]
@@ -177,9 +174,27 @@ def build_tour(roads, spec, obstacles, eye_height=1.7, waypoint_spacing=7.0):
             marks.append(len(route))
             route += [np.array(p, dtype=np.float64) for p in st["free"]]
             prev_node = None
-    last_i = len(stops) - 1
-    if "snap" in stops[0] and "snap" in stops[last_i] and snaps[0] != snaps[last_i]:
-        route += [np.array(p) for p in shortest_path(adj, snaps[last_i], snaps[0])[1:-1]]
+    # Close the loop along the roads back to the first stop.
+    first, last = stops[0], stops[-1]
+    if "snap" in first and "snap" in last and snaps[0] != snaps[len(stops) - 1]:
+        route += [np.array(p) for p in shortest_path(adj, snaps[len(stops) - 1], snaps[0])[1:-1]]
+    return route, marks
+
+
+def build_tour(roads, spec, obstacles, eye_height=1.7, waypoint_spacing=7.0):
+    """Build the closed tour; returns waypoints, length, clearance, stop progress, warnings."""
+    warnings = []
+    adj = build_graph(roads)
+    stops = spec["stops"]
+    snaps = {}
+    for i, st in enumerate(stops):
+        if "snap" in st:
+            k, d = snap_to_graph(adj, st["snap"])
+            snaps[i] = k
+            if d > 15.0:
+                warnings.append(f"Stop '{st.get('name', i)}' is {d:.0f} m from the nearest road (check coordinates)")
+
+    route, marks = _route_through_stops(adj, stops, snaps)
 
     R = np.array(route, dtype=np.float64)
     keep = [0] + [i for i in range(1, len(R)) if np.hypot(*(R[i] - R[i - 1])) > 1e-6]
@@ -197,12 +212,13 @@ def build_tour(roads, spec, obstacles, eye_height=1.7, waypoint_spacing=7.0):
     waypoints = [(float(x), y, float(z)) for x, z in pts]
     total = float(np.sum(np.hypot(*(np.roll(dense, -1, 0) - dense).T)))
 
+    # Where each stop lies along the route, as a fraction 0..1 (for the HUD).
     Rf = np.array(route, dtype=np.float64)
     cum_route = np.concatenate([[0.0], np.cumsum(np.hypot(*(Rf[1:] - Rf[:-1]).T))])
     total_route = max(cum_route[-1] + float(np.hypot(*(Rf[0] - Rf[-1]))), 1e-9)
-    stop_progress = [(st.get("name", f"Điểm {i + 1}"), float(cum_route[min(marks[i], len(Rf) - 1)] / total_route))
+    stop_progress = [(st.get("name", f"Stop {i + 1}"), float(cum_route[min(marks[i], len(Rf) - 1)] / total_route))
                      for i, st in enumerate(stops)]
     if cl < clearance - 0.25:
-        warnings.append(f"tuyến còn cách tường {cl:.2f} m (< {clearance} m mong muốn); kiểm tra lại điểm dừng")
+        warnings.append(f"Route is {cl:.2f} m from a wall (< {clearance} m desired); check the stops")
     return {"waypoints": waypoints, "length": total, "clearance": cl, "stops": stop_progress,
             "warnings": warnings, "dense": dense}

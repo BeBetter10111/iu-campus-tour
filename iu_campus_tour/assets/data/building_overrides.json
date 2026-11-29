@@ -131,7 +131,7 @@
     "Laboratory": {
       "levels": null,
       "facade": "plain",
-      "note": "Nam ngay phia bac A2; trung vi tri 'Khu thuc hanh cong nghe sinh hoc' tren Google Maps. CAN XAC NHAN so tang (hien dung mac dinh 2)."
+      "note": "South immediately north of A2; matches the 'Biotechnology laboratory area' location on Google Maps. PLEASE CONFIRM the number of floors (currently default 2)."
     }
   },
   "by_id": {
@@ -186,9 +186,9 @@
       "note": "Khoi phu phia tay-bac cua can-tin (248 m2). CAN XAC NHAN."
     },
     "way/1216806172": {
-      "levels": null,
+      "levels": 7,
       "facade": "concrete",
-      "note": "Toa nha hanh chinh IU (Google Maps goi la A3 building), OSM danh dau building=construction. CAN XAC NHAN: da xay xong chua, may tang? Neu xong: doi facade thanh white va dat levels."
+      "note": "IU Administration Building (A3 on Google Maps). Set to 7 floors."
     },
     "way/717915808": {
       "skip": true,

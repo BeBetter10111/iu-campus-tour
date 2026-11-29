@@ -1,16 +1,17 @@
 import numpy as np
+
+import config
 from graphics import math3d as m3d
 
 
 class SceneObject:
+    """Static mesh with a texture and a fixed model matrix."""
+
     def __init__(self, mesh, texture, position=(0, 0, 0), rotation_y=0.0, scale=(1, 1, 1),
                  specular=0.1, shininess=32.0, cast_shadow=True, collidable=True):
-        self.mesh = mesh
-        self.texture = texture
-        self.specular = specular        
-        self.shininess = shininess      
-        self.cast_shadow = cast_shadow  
-        self.collidable = collidable
+        self.mesh, self.texture = mesh, texture
+        self.specular, self.shininess = specular, shininess
+        self.cast_shadow, self.collidable = cast_shadow, collidable
 
         # Model = T · R · S
         self.model = (m3d.translate(*position)
@@ -30,30 +31,78 @@ class SceneObject:
         self.aabb_max = world.max(axis=0)
 
 
+class DynamicObject:
+    """Moving prop (car, pedestrian). Not part of ``Scene.objects`` so static
+    collision/sorting is untouched; drawn and shadowed every frame."""
+
+    def __init__(self, mesh, texture, specular=0.1, shininess=32.0, cast_shadow=True):
+        self.mesh, self.texture = mesh, texture
+        self.specular, self.shininess, self.cast_shadow = specular, shininess, cast_shadow
+        self.model = np.identity(4, dtype=np.float32)
+        self.normal_matrix = np.identity(3, dtype=np.float32)
+
+    def set_pose(self, x, y, z, yaw_deg, roll_deg=0.0):
+        rot = m3d.rotate_y(np.radians(yaw_deg))
+        if roll_deg:
+            rot = rot @ m3d.rotate_x(np.radians(roll_deg))
+        self.model = (m3d.translate(x, y, z) @ rot).astype(np.float32)
+        self.normal_matrix = np.ascontiguousarray(rot[:3, :3], dtype=np.float32)   # rigid -> same as inverse-transpose
+
+
 class Scene:
     def __init__(self):
-        self.objects = []
+        self.objects = []      # static objects, sorted by texture to minimise binds
+        self.dynamic = []      # moving cars / pedestrians
+        self.traffic = None    # TrafficSystem that moves them (optional)
 
     def add(self, obj):
         self.objects.append(obj)
-        self.objects.sort(key=lambda o: id(o.texture))   
+        self.objects.sort(key=lambda o: id(o.texture))
         return obj
 
-    def draw(self, shader):
+    def add_dynamic(self, obj):
+        self.dynamic.append(obj)
+        return obj
+
+    def update_dynamic(self, dt, player_xz=None):
+        """Advance the traffic and move each car / pedestrian mesh to its agent."""
+        if self.traffic is None:
+            return
+        self.traffic.update(dt, player_xz)
+        for a in self.traffic.agents:
+            if hasattr(a, "obj"):
+                a.obj.set_pose(*a.pose())
+
+    def draw(self, shader, eye=None):
         shader.set_int("uTexture", 0)
+        self._draw(shader, self.objects, depth=False)
+        self._draw(shader, self.dynamic, depth=False, eye=eye,
+                   max_dist=getattr(config, "DYNAMIC_DRAW_DISTANCE", None))
+
+    def draw_depth(self, shader, eye=None):
+        """Shadow pass: only objects that cast shadows."""
+        self._draw(shader, self.objects, depth=True)
+        self._draw(shader, self.dynamic, depth=True, eye=eye,
+                   max_dist=getattr(config, "DYNAMIC_SHADOW_DISTANCE", None))
+
+    @staticmethod
+    def _draw(shader, objects, depth, eye=None, max_dist=None):
+        """Draw objects; with ``eye`` and ``max_dist`` given, skip those farther away (XZ)."""
         last_texture = None
-        for obj in self.objects:
-            if obj.texture is not last_texture:
+        cull = eye is not None and max_dist
+        if cull:
+            ex, ez, r2 = float(eye[0]), float(eye[2]), float(max_dist) ** 2
+        for obj in objects:
+            if depth and not obj.cast_shadow:
+                continue
+            if cull and (obj.model[0, 3] - ex) ** 2 + (obj.model[2, 3] - ez) ** 2 > r2:
+                continue
+            if not depth and obj.texture is not last_texture:
                 obj.texture.bind(0)
                 last_texture = obj.texture
             shader.set_mat4("uModel", obj.model)
-            shader.set_mat3("uNormalMatrix", obj.normal_matrix)
-            shader.set_float("uSpecular", obj.specular)
-            shader.set_float("uShininess", obj.shininess)
+            if not depth:
+                shader.set_mat3("uNormalMatrix", obj.normal_matrix)
+                shader.set_float("uSpecular", obj.specular)
+                shader.set_float("uShininess", obj.shininess)
             obj.mesh.draw()
-
-    def draw_depth(self, shader):
-        for obj in self.objects:
-            if obj.cast_shadow:
-                shader.set_mat4("uModel", obj.model)
-                obj.mesh.draw()

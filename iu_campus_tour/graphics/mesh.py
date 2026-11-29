@@ -9,6 +9,8 @@ from OpenGL.GL import (
 
 
 class Mesh:
+    """Indexed triangle mesh on the GPU; vertex rows are [x, y, z, nx, ny, nz, u, v]."""
+
     def __init__(self, vertices, indices):
         vertices = np.ascontiguousarray(vertices, dtype=np.float32).reshape(-1, 8)
         indices = np.ascontiguousarray(indices, dtype=np.uint32)
@@ -24,7 +26,7 @@ class Mesh:
         glBindBuffer(GL_ARRAY_BUFFER, vbo)
         glBufferData(GL_ARRAY_BUFFER, vertices.nbytes, vertices, GL_STATIC_DRAW)
 
-        ebo = glGenBuffers(1)   
+        ebo = glGenBuffers(1)
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo)
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.nbytes, indices, GL_STATIC_DRAW)
 
@@ -40,7 +42,7 @@ class Mesh:
         glDrawElements(GL_TRIANGLES, self.index_count, GL_UNSIGNED_INT, None)
 
 
-_BOX_FACES = [
+_BOX_FACES = [  # (normal, tangent, bitangent) per face
     ((1, 0, 0), (0, 0, -1), (0, 1, 0)),   # +X
     ((-1, 0, 0), (0, 0, 1), (0, 1, 0)),   # -X
     ((0, 1, 0), (1, 0, 0), (0, 0, -1)),   # +Y
@@ -51,6 +53,7 @@ _BOX_FACES = [
 
 
 def create_box(size=(1.0, 1.0, 1.0), tex_size=1.0):
+    """Axis-aligned box centred at the origin; one texture repeat per `tex_size` metres."""
     size = np.asarray(size, dtype=np.float32)
     corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
     uvs = ((0, 0), (1, 0), (1, 1), (0, 1))

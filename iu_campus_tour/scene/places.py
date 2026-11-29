@@ -1,14 +1,13 @@
-import json
 import math
 
 import numpy as np
 
+from scene.data import load_json
+
 
 def load_places(path):
-    if not path.exists():
-        return []
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f).get("places", [])
+    """List of places from places.json ([] if the file is missing)."""
+    return load_json(path).get("places", []) if path.exists() else []
 
 
 def place_in_view(places, pos, front, max_dist=120.0, slack_deg=5.0):
@@ -55,3 +54,47 @@ def teleport_pose(place, collides, eye_y):
         if not collides(pos):
             return pos, math.degrees(math.atan2(lz - z, lx - x))
     return None
+
+
+def place_title(place):
+    """Display name of a place (English first, then Vietnamese, then the short code)."""
+    return place.get("name_en") or place.get("name_vi") or place.get("short") or "?"
+
+
+def find_place(places, name):
+    """Find a place by its short code, English or Vietnamese name (case-insensitive)."""
+    if not name:
+        return None
+    n = str(name).strip().lower()
+    for p in places:
+        if any(str(p.get(k, "")).strip().lower() == n for k in ("short", "name_en", "name_vi")):
+            return p
+    return None
+
+
+def nearby_places(places, x, z, max_dist=60.0):
+    """Places whose edge (centre distance minus radius) is within max_dist of (x, z), nearest first."""
+    found = []
+    for p in places:
+        d = math.hypot(p["at"][0] - x, p["at"][1] - z) - float(p.get("radius", 10.0))
+        if d <= max_dist:
+            found.append((max(d, 0.0), p))
+    found.sort(key=lambda item: item[0])
+    return [p for _, p in found]
+
+
+def place_label_lines(place):
+    """Short two-line label shown under the crosshair: name, one-line description."""
+    lines = [place_title(place)]
+    if place.get("info"):
+        lines.append(place["info"])
+    return lines
+
+
+def place_detail_lines(place):
+    """Full description for the info panel (I key)."""
+    lines = place_label_lines(place)
+    if place.get("floors"):
+        lines.append(f"Floors: {place['floors']}")
+    lines += [str(d) for d in place.get("details", [])]
+    return lines

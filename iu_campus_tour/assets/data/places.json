@@ -1,23 +1,55 @@
 {
   "places": [
-    {"key": "1", "short": "A1", "name_vi": "TÒA NHÀ A1", "name_en": "A1 Building",
-     "info": "Thư viện - Khoa Công nghệ Sinh học", "at": [-53.8, 17.5], "radius": 35,
-     "stand": [-60.0, 42.0]},
-    {"key": "2", "short": "A2", "name_vi": "TÒA NHÀ A2", "name_en": "A2 Building",
+    {"key": "1", "short": "A1", "name_vi": "A1 Building", "name_en": "A1 Building",
+     "info": "Library - Faculty of Biotechnology", "at": [-53.8, 17.5], "radius": 35,
+     "stand": [-60.0, 42.0],
+     "floors": 7,
+     "details": [
+       "Southern block of Area A, facing the south road.",
+       "Houses the library and the Faculty of Biotechnology (Google Maps).",
+       "Linked to A2 by the west connecting block and by a footbridge on floors 3-4."
+     ]},
+    {"key": "2", "short": "A2", "name_vi": "A2 Building", "name_en": "A2 Building",
      "info": "IU Book Zone", "at": [-57.2, -27.6], "radius": 35,
-     "stand": [-45.0, -6.0]},
-    {"key": "3", "short": "Căn tin", "name_vi": "CĂN TIN", "name_en": "Canteen",
-     "info": "Căn tin IU", "at": [-163.0, 11.0], "radius": 30,
-     "stand": [-141.7, 20.0]},
-    {"key": "4", "short": "Bãi xe ô tô", "name_vi": "BÃI XE Ô-TÔ", "name_en": "Car Park",
-     "info": "Bãi đỗ xe ô tô phía Đông", "at": [52.3, 75.3], "radius": 25,
-     "stand": [30.0, 75.0]},
-    {"key": "5", "short": "Bãi xe máy", "name_vi": "BÃI XE MÁY", "name_en": "Motorbike Park",
-     "info": "Bãi xe có mái che và hàng rào", "at": [-147.2, -58.4], "radius": 25,
-     "stand": [-147.0, -30.0]},
-    {"name_vi": "TÒA NHÀ HÀNH CHÍNH", "name_en": "Administration Building",
-     "info": "Tòa nhà hành chính IU (A3 trên Google Maps)", "at": [-21.1, 60.1], "radius": 30},
-    {"name_vi": "PHÒNG THỰC HÀNH", "name_en": "Laboratory",
-     "info": "Khu thực hành công nghệ sinh học", "at": [-88.3, -53.5], "radius": 18}
+     "stand": [-45.0, -6.0],
+     "floors": 7,
+     "details": [
+       "Northern block of Area A, facing the north road.",
+       "IU Book Zone is located here (Google Maps).",
+       "The courtyard between A1 and A2 is reached under the footbridge."
+     ]},
+    {"key": "3", "short": "Canteen", "name_vi": "Canteen", "name_en": "Canteen",
+     "info": "IU Canteen", "at": [-163.0, 11.0], "radius": 30,
+     "stand": [-141.7, 20.0],
+     "details": [
+       "Main canteen, on the west side of the campus.",
+       "Walk west from Area A along the connecting road."
+     ]},
+    {"key": "4", "short": "Car Park", "name_vi": "Car Park", "name_en": "Car Park",
+     "info": "Eastern car park", "at": [52.3, 75.3], "radius": 25,
+     "stand": [30.0, 75.0],
+     "details": [
+       "Car parking on the south-east side of the campus.",
+       "Close to the Administration Building (A3)."
+     ]},
+    {"key": "5", "short": "Motorbike Park", "name_vi": "Motorbike Park", "name_en": "Motorbike Park",
+     "info": "Covered and fenced motorcycle park", "at": [-147.2, -58.4], "radius": 25,
+     "stand": [-147.0, -30.0],
+     "details": [
+       "Covered, fenced parking for motorbikes in the north-west corner.",
+       "Next to the canteen and the north road."
+     ]},
+    {"name_vi": "Administration Building", "name_en": "Administration Building",
+     "info": "IU Administration Building (A3 on Google Maps)", "at": [-21.1, 60.1], "radius": 30,
+     "floors": 7,
+     "details": [
+       "Shown as A3 on Google Maps.",
+       "South of A1, across the south road."
+     ]},
+    {"name_vi": "Laboratory", "name_en": "Laboratory",
+     "info": "Biotechnology laboratory area", "at": [-88.3, -53.5], "radius": 18,
+     "details": [
+       "Laboratory building just north of A2, on the north road."
+     ]}
   ]
 }

@@ -1,41 +1,46 @@
-import json
-import math
+"""Rule-based placement of trees and shrubs around the campus."""
+
 import numpy as np
-from scene.geometry2d import rings_to_edges
-RADIUS = {"tree": 2.6, "small": 1.5, "shrub": 0.7, "palm": 1.8}
+
+from graphics.extrude import signed_area
+from scene.data import load_json
+from scene.geometry2d import dist_points_edges, points_in_edges, rings_to_edges
+
+RADIUS = {"tree": 2.6, "small": 1.5, "shrub": 0.7, "palm": 1.8}   # spacing radius per plant kind
 # Max horizontal canopy reach (see graphics/vegetation.make_plant) + small gap, so leaves never poke into walls.
 CANOPY = {"tree": 3.6, "small": 1.9, "shrub": 0.9, "palm": 3.3}
+CHUNK = 400                                          # points per vectorised batch
+
+
 def load_landscape(path):
-    with open(path, "r", encoding="utf-8") as f:
-        return json.load(f)
+    return load_json(path)
+
+
 def _segments(edges_list):
     return np.vstack(edges_list) if edges_list else np.zeros((0, 4))
+
+
+def _point_segment_dist(p, x0, z0, x1, z1):
+    """(len(p), n_segments) matrix of point-to-segment distances."""
+    abx, abz = (x1 - x0)[None], (z1 - z0)[None]
+    t = np.clip(((p[:, :1] - x0) * abx + (p[:, 1:] - z0) * abz) / np.maximum(abx ** 2 + abz ** 2, 1e-12), 0, 1)
+    return np.sqrt((p[:, :1] - (x0 + t * abx)) ** 2 + (p[:, 1:] - (z0 + t * abz)) ** 2)
+
+
 def dist_points_segments(P, segs):
-    """Return the distance from points to line segments."""
+    """Return the distance from each point to the nearest segment (in chunks to bound memory)."""
+    P = np.asarray(P, float).reshape(-1, 2)
     if len(segs) == 0:
         return np.full(len(P), np.inf)
-    x0, z0, x1, z1 = segs.T
-    abx, abz = (x1 - x0)[None], (z1 - z0)[None]
-    denom = np.maximum(abx ** 2 + abz ** 2, 1e-12)
     out = np.empty(len(P))
-    for s in range(0, len(P), 400):
-        p = P[s:s + 400]
-        t = np.clip(((p[:, :1] - x0) * abx + (p[:, 1:] - z0) * abz) / denom, 0, 1)
-        cx, cz = x0 + t * abx, z0 + t * abz
-        out[s:s + 400] = np.sqrt(((p[:, :1] - cx) ** 2 + (p[:, 1:] - cz) ** 2).min(axis=1))
+    for s in range(0, len(P), CHUNK):
+        out[s:s + CHUNK] = dist_points_edges(P[s:s + CHUNK], segs)
     return out
-def points_in_edges(P, edges):
-    """Test multiple points for inclusion in a polygon."""
-    if len(edges) == 0:
-        return np.zeros(len(P), bool)
-    x0, z0, x1, z1 = edges.T
-    px, pz = P[:, :1], P[:, 1:]
-    crosses = (z0[None] > pz) != (z1[None] > pz)
-    dz = np.where(z1 != z0, z1 - z0, 1.0)[None]
-    x_at = x0[None] + (pz - z0[None]) * (x1 - x0)[None] / dz
-    return (crosses & (px < x_at)).sum(axis=1) % 2 == 1
+
+
 class Constraints:
-    """Apply planting constraints."""
+    """Where plants may not go: buildings, roads, parking, paving, the tour path, doors, spawn."""
+
     def __init__(self, building_edges, road_segs, parking_edges, doors, tour_pts, spawn_xz=None, paved_edges=()):
         self.building_edges = building_edges
         self.all_walls = _segments(building_edges)
@@ -45,19 +50,17 @@ class Constraints:
         self.tour = np.asarray(tour_pts, float).reshape(-1, 2) if tour_pts is not None and len(tour_pts) else np.zeros((0, 2))
         self.spawn = spawn_xz
         self.paved_edges = list(paved_edges)
+
     def valid(self, P, wall=3.0, road=1.5, tour=3.0, parking=1.5, paved=0.4):
         P = np.asarray(P, float).reshape(-1, 2)
         ok = np.ones(len(P), bool)
         for e in self.building_edges:
             ok &= ~points_in_edges(P, e)
         ok &= dist_points_segments(P, self.all_walls) >= wall
-        if len(self.road_segs):
+        if len(self.road_segs):  # clearance from the road edge (centre distance minus half width)
             x0, z0, x1, z1, hw = self.road_segs.T
             for s in range(0, len(P), 300):
-                p = P[s:s + 300]
-                abx, abz = (x1 - x0)[None], (z1 - z0)[None]
-                t = np.clip(((p[:, :1] - x0) * abx + (p[:, 1:] - z0) * abz) / np.maximum(abx ** 2 + abz ** 2, 1e-12), 0, 1)
-                d = np.sqrt((p[:, :1] - (x0 + t * abx)) ** 2 + (p[:, 1:] - (z0 + t * abz)) ** 2)
+                d = _point_segment_dist(P[s:s + 300], x0, z0, x1, z1)
                 ok[s:s + 300] &= (d - hw[None] >= road).all(axis=1)
         for e in self.parking_edges:
             ok &= ~points_in_edges(P, e)
@@ -68,7 +71,7 @@ class Constraints:
         if len(self.tour):
             d = np.sqrt(((P[:, None, :] - self.tour[None]) ** 2).sum(axis=2)).min(axis=1)
             ok &= d >= tour
-        for dx, dz, nx, nz in self.doors:
+        for dx, dz, nx, nz in self.doors:  # keep a circle and a walkway in front of each door clear
             rel = P - np.array([dx, dz])
             along = rel @ np.array([nx, nz])
             across = rel @ np.array([-nz, nx])
@@ -76,17 +79,28 @@ class Constraints:
         if self.spawn is not None:
             ok &= np.hypot(*(P - np.asarray(self.spawn)).T) >= 6.0
         return ok
+
+
 class Placer:
+    """Greedy placement that keeps plants from overlapping each other."""
+
     def __init__(self, constraints, rng):
         self.c = constraints
         self.rng = rng
         self.pos = np.zeros((0, 2))
         self.rad = np.zeros(0)
         self.items = []
+
     def _free(self, p, r):
         if len(self.pos) == 0:
             return True
         return bool(np.all(np.hypot(*(self.pos - p).T) >= self.rad + r))
+
+    def place(self, p, r, kind, source):
+        self.pos = np.vstack([self.pos, p])
+        self.rad = np.append(self.rad, r)
+        self.items.append((float(p[0]), float(p[1]), kind, source))
+
     def add(self, cands, kinds, source, limit, **clear):
         """Add valid candidates until the requested limit is reached."""
         cands = np.asarray(cands, float).reshape(-1, 2)
@@ -95,30 +109,32 @@ class Placer:
         names = list(kinds)
         w = np.array([kinds[k] for k in names], float)
         w /= w.sum()
+        # Pick a kind per candidate first: bigger canopies need more room from walls.
         picks = self.rng.choice(len(names), size=len(cands), p=w)
         ok = np.zeros(len(cands), bool)
         for i, k in enumerate(names):
             m = picks == i
             if m.any():
-                c = dict(clear, wall=max(clear.get("wall", 3.0), CANOPY[k]))
-                ok[m] = self.c.valid(cands[m], **c)
+                ok[m] = self.c.valid(cands[m], **dict(clear, wall=max(clear.get("wall", 3.0), CANOPY[k])))
         got = 0
         for p, ki in zip(cands[ok], picks[ok]):
             kind = names[int(ki)]
             r = RADIUS[kind]
             if self._free(p, r):
-                self.pos = np.vstack([self.pos, p])
-                self.rad = np.append(self.rad, r)
-                self.items.append((float(p[0]), float(p[1]), kind, source))
+                self.place(p, r, kind, source)
                 got += 1
                 if got >= limit:
                     break
         return got
+
+
 def _in_polygon_candidates(poly, n, rng):
     poly = np.asarray(poly, float)
     lo, hi = poly.min(axis=0), poly.max(axis=0)
     P = rng.uniform(lo, hi, size=(n, 2))
     return P[points_in_edges(P, rings_to_edges([poly]))]
+
+
 def road_side_points(roads, styles, spacing, bounds, hw_extra):
     """Generate candidate points along both sides of roads."""
     x0, z0, x1, z1 = bounds
@@ -145,33 +161,35 @@ def road_side_points(roads, styles, spacing, bounds, hw_extra):
             for side in (1, -1):
                 out.append(c + side * nrm * off)
     return np.array(out).reshape(-1, 2)
+
+
 def generate_vegetation(spec, constraints, roads, road_styles, bounds, existing_trees=(), seed=None):
     """Generate vegetation placements and source statistics."""
     seed = spec.get("seed", 42) if seed is None else seed
     rng = np.random.default_rng(seed)
     pl = Placer(constraints, rng)
     stats = {}
+    # 1. Trees mapped in OSM: dropped if inside/against a building, small if near a wall.
     osm = np.asarray(existing_trees, float).reshape(-1, 2)
     inside = np.zeros(len(osm), bool)
     for e in constraints.building_edges:
         inside |= points_in_edges(osm, e)
     dw = dist_points_segments(osm, constraints.all_walls)
-    for (x, z), bad, d in zip(osm, inside, dw):
-        if bad or d < CANOPY["small"]:
-            continue                                  # OSM tree inside/against a building -> drop
-        kind = "tree" if d >= CANOPY["tree"] else "small"
-        pl.items.append((float(x), float(z), kind, "osm"))
-        pl.pos = np.vstack([pl.pos, [x, z]])
-        pl.rad = np.append(pl.rad, RADIUS[kind])
+    for p, bad, d in zip(osm, inside, dw):
+        if not bad and d >= CANOPY["small"]:
+            kind = "tree" if d >= CANOPY["tree"] else "small"
+            pl.place(p, RADIUS[kind], kind, "osm")
     stats["osm"] = len(pl.items)
+    # 2. Hand-drawn zones, filled to `density` plants per 100 m2.
     for z in spec.get("tree_zones", []):
         poly = np.asarray(z["polygon"], float)
-        area = abs(0.5 * np.sum(poly[:, 0] * np.roll(poly[:, 1], -1) - np.roll(poly[:, 0], -1) * poly[:, 1]))
+        area = abs(signed_area(poly))
         target = int(round(float(z.get("density", 3.0)) * area / 100.0))
         cands = _in_polygon_candidates(poly, max(target * 80, 400), rng)
         n = pl.add(cands, z.get("kinds", {"tree": 0.5, "small": 0.2, "shrub": 0.3}), "zone:" + z.get("name", "?"), target,
                    wall=z.get("wall_clearance", 0.8), road=z.get("road_clearance", 1.0), tour=z.get("tour_clearance", 1.8))
         stats["zone:" + z.get("name", "?")] = n
+    # 3. Rows of street trees along both sides of the larger roads.
     street = spec.get("street_trees", {})
     if street.get("enabled", True):
         x0, z0, x1, z1 = bounds
@@ -179,8 +197,10 @@ def generate_vegetation(spec, constraints, roads, road_styles, bounds, existing_
         cands = road_side_points(roads, road_styles, float(street.get("spacing", 14.0)),
                                  (x0 - m, z0 - m, x1 + m, z1 + m), float(street.get("offset", 2.4)))
         cands = cands[rng.permutation(len(cands))] if len(cands) else cands
-        stats["street"] = pl.add(cands, street.get("kinds", {"tree": 0.5, "small": 0.2, "palm": 0.3}), "street", int(street.get("max", 120)),
+        stats["street"] = pl.add(cands, street.get("kinds", {"tree": 0.5, "small": 0.2, "palm": 0.3}), "street",
+                                 int(street.get("max", 120)),
                                  wall=4.0, road=1.2, tour=2.5)
+    # 4. Scattered trees around the campus, denser close to the buildings.
     per = spec.get("perimeter", {})
     if per.get("enabled", True):
         x0, z0, x1, z1 = bounds

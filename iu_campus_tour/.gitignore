@@ -1,3 +1,24 @@
-.venv
+# Virtual environments
+.venv/
+venv/
+env/
 
-_pycache__
+# Python caches and build output
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# Local logs and temporary files
+*.log
+*.tmp
+.DS_Store
+Thumbs.db
+
+# Packaged builds 
+*.zip
+iu_campus_tour_error.log

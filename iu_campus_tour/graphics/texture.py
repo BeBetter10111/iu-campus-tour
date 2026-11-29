@@ -23,16 +23,16 @@ class Texture:
 
         self.id = glGenTextures(1)
         glBindTexture(GL_TEXTURE_2D, self.id)
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1)  
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data)
 
         glGenerateMipmap(GL_TEXTURE_2D)
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR)  
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)  
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
 
-        try:
+        try:  # anisotropic filtering is an extension; skip it if unsupported
             max_aniso = glGetFloatv(_MAX_TEX_MAX_ANISOTROPY)
             glTexParameterf(GL_TEXTURE_2D, _TEX_MAX_ANISOTROPY, min(8.0, float(max_aniso)))
         except Exception:
@@ -77,16 +77,16 @@ class Cubemap:
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
         for axis in (GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T, GL_TEXTURE_WRAP_R):
             glTexParameteri(GL_TEXTURE_CUBE_MAP, axis, GL_CLAMP_TO_EDGE)
-        glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS)  
+        glEnable(GL_TEXTURE_CUBE_MAP_SEAMLESS)
 
     @classmethod
     def load_or_procedural(cls, folder):
+        """Load the six <face>.jpg/.png images from `folder`, or fall back to a gradient sky."""
         faces = []
         for name in cls.FACE_NAMES:
-            path = next((folder / f"{name}{ext}" for ext in (".jpg", ".png")
-                         if (folder / f"{name}{ext}").exists()), None)
+            path = next((p for p in (folder / f"{name}.jpg", folder / f"{name}.png") if p.exists()), None)
             if path is None:
-                print(f"[Skybox] Thiếu '{name}' trong {folder} -> dùng bầu trời procedural")
+                print(f"[Skybox] Missing '{name}' in {folder} -> using procedural sky")
                 return cls.procedural()
             faces.append(np.asarray(Image.open(path).convert("RGB")))
         return cls(faces)
@@ -96,17 +96,16 @@ class Cubemap:
                    horizon=(0.75, 0.88, 0.97), ground=(0.45, 0.42, 0.38)):
         zen, hor, gnd = (np.array(c, dtype=np.float32) for c in (zenith, horizon, ground))
         rows = np.arange(size, dtype=np.float32)
-        e = (0.5 - (rows + 0.5) / size) * 2.0           
+        e = (0.5 - (rows + 0.5) / size) * 2.0           # +1 at the top row, -1 at the bottom
         up, down = np.clip(e, 0, 1)[:, None], np.clip(-e, 0, 1)[:, None]
-        col = hor + (zen - hor) * up                     
-        col = col + (gnd - col) * down                   
-        side = np.repeat(col[:, None, :], size, axis=1)  
+        col = hor + (zen - hor) * up
+        col = col + (gnd - col) * down
+        side = np.repeat(col[:, None, :], size, axis=1)
         top = np.broadcast_to(zen, (size, size, 3))
         bottom = np.broadcast_to(gnd, (size, size, 3))
-        faces = [side, side, top, bottom, side, side]    
+        faces = [side, side, top, bottom, side, side]
         return cls([(f * 255).astype(np.uint8) for f in faces])
 
     def bind(self, unit=0):
         glActiveTexture(GL_TEXTURE0 + unit)
         glBindTexture(GL_TEXTURE_CUBE_MAP, self.id)
-

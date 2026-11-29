@@ -32,9 +32,12 @@ def bench_box(cx, cz, ang, length=BENCH_LENGTH, depth=BENCH_DEPTH):
 
 
 def place_benches(polygon, count, min_spacing, avoid, rng, edge_offset=0.6):
-    """Choose randomized bench placements along a rectangular walkway."""
+    """Randomly place benches along the two long edges of a rectangular walkway.
+
+    `avoid` is a list of (x, z, radius) keep-out circles. Returns (x, z, angle, back_sign)."""
     poly = np.asarray(polygon, float)
     lo, hi = poly.min(axis=0), poly.max(axis=0)
+    center = (lo + hi) / 2
     along_x = (hi[0] - lo[0]) >= (hi[1] - lo[1])
     ang = 0.0 if along_x else math.pi / 2
     ac = np.array([-math.sin(ang), math.cos(ang)])
@@ -51,15 +54,14 @@ def place_benches(polygon, count, min_spacing, avoid, rng, edge_offset=0.6):
             continue
         if any(np.hypot(*(p - np.array([q[0], q[1]]))) < min_spacing for q in chosen):
             continue
-        # Orient the bench back toward the nearest walkway edge.
-        center = (lo + hi) / 2
-        out_vec = p - center
-        back_sign = 1 if float(out_vec @ ac) >= 0 else -1
+        # The backrest goes on the side nearest the walkway edge.
+        back_sign = 1 if float((p - center) @ ac) >= 0 else -1
         chosen.append((float(p[0]), float(p[1]), ang, back_sign))
     return chosen
 
 
 def benches_mesh(placements):
+    """Return ((verts, idx), collision boxes) for all benches."""
     parts = [pt for cx, cz, ang, bs in placements for pt in bench_parts(cx, cz, ang, bs)]
     boxes = np.array([bench_box(cx, cz, ang) for cx, cz, ang, _ in placements], np.float32).reshape(-1, 6)
     return merge_meshes(parts), boxes
@@ -78,13 +80,14 @@ def pergola_parts(cx, cz, ang, width=3.0, depth=2.2, height=2.8, post=0.16):
             boxes.append([p[0] - post, 0.0, p[1] - post, p[0] + post, height, p[1] + post])
         b = c0 + al * sa * depth / 2
         parts.append(oriented_box(b[0], b[1], height, height + 0.16, 0.12, width + 0.5, ang))
-    for k in range(6):
+    for k in range(6):                              # roof slats
         s = c0 + ac * (-width / 2 - 0.2 + k * (width + 0.4) / 5)
         parts.append(oriented_box(s[0], s[1], height + 0.16, height + 0.24, depth + 0.5, 0.07, ang))
     return parts, boxes
 
 
 def pergolas_mesh(placements, **kw):
+    """Return ((verts, idx), collision boxes) for all pergolas (x, z, walkway angle)."""
     parts, boxes = [], []
     for cx, cz, ang in placements:
         p, b = pergola_parts(cx, cz, ang, **kw)

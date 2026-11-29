@@ -2,7 +2,7 @@ import numpy as np
 
 from graphics.roads import merge_meshes
 from graphics.sidewalk import sidewalk_side, miter_vectors
-from scene.geometry2d import dist_points_edges, points_in_edges
+from scene.geometry2d import densify, dist_points_edges, points_in_edges
 
 DEFAULT_KINDS = {
     "tertiary": 2.2, "tertiary_link": 1.8, "residential": 2.0, "unclassified": 1.8, "service": 1.5,
@@ -13,15 +13,6 @@ STEP = 1.5
 MIN_WALK = 0.9           # narrower than this and the sidewalk is dropped
 WALL_GAP = 0.15          # space left between a sidewalk and a wall
 BLOCKER_MIN_WIDTH = 3.5  # roads at least this wide stop a sidewalk crossing them
-
-
-def _resample(points, step):
-    pts = np.asarray(points, float)
-    out = [pts[0]]
-    for a, b in zip(pts[:-1], pts[1:]):
-        n = max(int(np.ceil(np.hypot(*(b - a)) / step)), 1)
-        out += [a + (b - a) * k / n for k in range(1, n + 1)]
-    return np.array(out)
 
 
 def _min_filter(w):
@@ -82,7 +73,7 @@ def plan_sidewalks(roads, styles, obstacle_edges, keepout_edges, bounds, cfg=Non
         if st is None or not want or len(r["points"]) < 2:
             continue
         W, hw = float(want), st[1] / 2
-        P = _resample(r["points"], STEP)
+        P = densify(r["points"], STEP)
         inb = (P[:, 0] >= x0) & (P[:, 0] <= x1) & (P[:, 1] >= z0) & (P[:, 1] <= z1)
         if inb.sum() < 2:
             continue

@@ -13,7 +13,7 @@ void main() {
     float h = normalize(uSunDir).y;
     float day = smoothstep(-0.25, 0.2, h);
     float dusk = (1.0 - smoothstep(0.0, 0.35, abs(h))) * pow(max(1.0 - abs(dir.y), 0.0), 2.0);
-    sky = sky * mix(vec3(0.03, 0.04, 0.10), vec3(1.0), day) + vec3(0.60, 0.30, 0.35) * dusk * 0.7;
+    sky = sky * mix(vec3(0.07, 0.09, 0.18), vec3(1.0), day) + vec3(0.60, 0.30, 0.35) * dusk * 0.7;
 
     // c is the cosine between the view direction and sun direction.
     float c = max(dot(dir, normalize(uSunDir)), 0.0);
