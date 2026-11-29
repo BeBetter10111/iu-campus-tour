@@ -11,7 +11,7 @@ import config
 from core.window import Window
 from core.timer import Timer
 from core.ui import Overlay
-from core.hud import CachedText, MenuUI, Toast, compass_text, stop_status
+from core.hud import CachedText, MenuUI, Toast, compass_text, stop_status, wrap_lines
 from graphics.shader import Shader
 from graphics.shadow_map import ShadowMap
 from scene.camera import FirstPersonCamera
@@ -19,6 +19,8 @@ from scene.campus import build_campus
 from scene.collision import CollisionWorld
 from scene.light import DirectionalLight
 from scene.path import CatmullRomPath
+from scene.places import (find_place, load_places, nearby_places, place_detail_lines,
+                          place_in_view, place_label_lines)
 from scene.skybox import Skybox
 from scene.tour import TourController
 
@@ -73,17 +75,26 @@ class App:
         self.collision.dynamic_source = getattr(self.scene, "traffic", None)
 
         tour_points = getattr(self.scene, "tour_waypoints", None) or config.TOUR_WAYPOINTS
-        self.tour = TourController(CatmullRomPath(tour_points, closed=True), height_fn=self._ground_at,
-                                   clear_fn=self._tour_spot_clear)
+        tour_path = CatmullRomPath(tour_points, closed=True)
         tour_info = getattr(self.scene, "tour_info", None) or {}
         self.tour_stops = tour_info.get("stops") or []
+
+        # Building / place descriptions shown during the tour (assets/data/places.json)
+        self.places = load_places(config.DATA_DIR / "places.json")
+        self.stop_details = [self._stop_detail(i, name, frac * tour_path.total_length, tour_path)
+                             for i, (name, frac) in enumerate(self.tour_stops)]
+        self.tour = TourController(tour_path, height_fn=self._ground_at, clear_fn=self._tour_spot_clear,
+                                   stops=[frac * tour_path.total_length for _, frac in self.tour_stops],
+                                   stop_looks=[d["look"] for d in self.stop_details])
+        self._label_place = None        # place the tour camera is looking at while walking
 
         # Overlays
         self.overlay = Overlay()
         self.menu = MenuUI(self.overlay)
         self.toast = Toast(self.overlay)
         self._texts = {k: CachedText(self.overlay)
-                       for k in ("help", "hint", "released", "compass", "tour", "info")}
+                       for k in ("help", "hint", "released", "compass", "tour", "info",
+                                 "stop_panel", "place_label")}
 
         # Render toggles and HUD state
         self.use_blinn = False
@@ -125,6 +136,21 @@ class App:
         elif new_mode == Mode.TOUR:
             self._set_mouse_capture(True)
             self.tour.start(self.camera)
+
+    def _stop_detail(self, index, name, s, path):
+        """Info text and place for tour stop ``index`` (config.TOUR_STOP_INFO, else the nearest place)."""
+        names = list(getattr(config, "TOUR_STOP_NAMES", []) or [])
+        infos = list(getattr(config, "TOUR_STOP_INFO", []) or [])
+        spec = infos[index] if index < len(infos) and index < len(names) and names[index] == name else {}
+        place = find_place(self.places, spec.get("look"))
+        if place is None:
+            p = path.point_at_distance(s)
+            near = nearby_places(self.places, float(p[0]), float(p[2]), 80.0)
+            place = near[0] if near else None
+        look = None
+        if place is not None:
+            look = tuple(place.get("look_at", place["at"]))
+        return {"info": spec.get("info", ""), "place": place, "look": look}
 
     def _tour_spot_clear(self, x, z):
         """The guided tour may step aside to (x, z) only if no wall, fence or tree is there."""
@@ -230,6 +256,9 @@ class App:
         elif key in (pygame.K_MINUS, pygame.K_KP_MINUS):
             self.tour.speed = max(self.tour.speed - 0.5, 0.5)
             self.toast.show(f"Speed: {self.tour.speed:.1f} m/s")
+        elif key in (pygame.K_RETURN, pygame.K_KP_ENTER) and self.tour.at_stop:
+            self.tour.skip_stop()
+            self.toast.show("Continuing the tour")
 
     def _free_key(self, key):
         if key == pygame.K_SPACE and not self.camera.fly_mode:
@@ -279,6 +308,8 @@ class App:
             pygame.mouse.get_rel()
             traffic = getattr(self.scene, "traffic", None)
             self.tour.update(self.camera, dt, obstacles=traffic.circles() if traffic is not None else None)
+            self._label_place = (None if self.tour.at_stop
+                                 else place_in_view(self.places, self.camera.position, self.camera.front))
 
         self.scene.update_dynamic(dt, (float(self.camera.position[0]), float(self.camera.position[2])))
         self.light.advance(dt)
@@ -421,12 +452,13 @@ class App:
     def _render_tour_hud(self, w, h):
         ov, texts = self.overlay, self._texts
         progress = self.tour.progress()
-        state = "PAUSED" if self.tour.paused else ("WAITING" if self.tour.waiting else "RUNNING")
+        state = ("PAUSED" if self.tour.paused else "AT STOP" if self.tour.at_stop
+                 else "WAITING" if self.tour.waiting else "RUNNING")
         lines = [f"Tour: {int(progress * 100)}%  ({state})  {self.tour.speed:.1f} m/s"]
         status = stop_status(self.tour_stops, progress)
         if status:
             lines += [f"Now at: {status[0]}", f"Next: {status[1]}"]
-        lines.append("SPACE pause   +/- speed   T time   M menu")
+        lines.append("SPACE pause   +/- speed   ENTER next   T time   M menu")
         x, y, tw, th = ov.draw_at(texts["tour"].get(lines, title=False, font_size=20, pad=14),
                                   w, h, anchor="topleft")
         # Progress bar with a tick per stop
@@ -435,6 +467,39 @@ class App:
         ov.fill_rect(x, by, tw * progress, 8, (0.3, 0.75, 1.0, 0.95), w, h)
         for _, frac in self.tour_stops:
             ov.fill_rect(x + tw * frac - 1, by - 2, 2, 12, (1, 1, 1, 0.8), w, h)
+        self._render_place_info(w, h)
         if self.show_info and self._info_lines:
             ov.draw_at(texts["info"].get(self._info_lines, title=False, font_size=16, pad=12),
                        w, h, anchor="bottomleft")
+
+    def _stop_panel_lines(self):
+        """Lines of the info panel shown while the tour is halted at a stop."""
+        i = self.tour.stop_index
+        detail = self.stop_details[i] if i is not None and i < len(self.stop_details) else {}
+        place = detail.get("place")
+        name = self.tour_stops[i][0] if i is not None and i < len(self.tour_stops) else "Tour stop"
+        lines = place_detail_lines(place) if place else [name]
+        body = [f"Stop {i + 1}/{len(self.tour_stops)}: {name}"] if place and i is not None else []
+        if detail.get("info"):
+            body.append(detail["info"])
+        body += lines[1:]
+        if self.tour.paused:
+            footer = "Paused - SPACE to resume"
+        else:
+            footer = f"Continuing in {int(np.ceil(self.tour.dwell_remaining))} s   -   ENTER: continue now"
+        return [lines[0]] + wrap_lines(body, 60) + ["", footer]
+
+    def _render_place_info(self, w, h):
+        """Building info during the tour: full panel at a stop, short label while walking."""
+        ov, texts = self.overlay, self._texts
+        if self.tour.at_stop:
+            lines = self._stop_panel_lines()
+            colors = [(255, 230, 140)] + [None] * (len(lines) - 2) + [(180, 220, 255)]
+            ov.draw_at(texts["stop_panel"].get(lines, font_size=20, pad=18, bg=(0, 0, 0, 170),
+                                               colors=tuple(colors)),
+                       w, h, anchor="bottomcenter", margin=40)
+        elif self._label_place is not None:
+            lines = wrap_lines(place_label_lines(self._label_place), 60)
+            ov.draw_at(texts["place_label"].get(lines, font_size=18, pad=12, align="center",
+                                                bg=(0, 0, 0, 140), colors=((255, 230, 140),)),
+                       w, h, anchor="bottomcenter", margin=60)
