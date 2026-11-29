@@ -33,9 +33,13 @@ ASSET_DIR = Path(__file__).resolve().parent / "assets"
 TEXTURE_DIR = ASSET_DIR / "textures"
 MODEL_DIR = ASSET_DIR / "models"
 SKYBOX_DIR = ASSET_DIR / "skybox"
+DATA_DIR = ASSET_DIR / "data"          
 FONT_DIR = ASSET_DIR / "fonts"
 FONT_REGULAR = FONT_DIR / "DejaVuSans.ttf"        
 FONT_BOLD = FONT_DIR / "DejaVuSans-Bold.ttf"
+
+# Buildings
+FLOOR_HEIGHT = 3.6     
 
 # Lighting
 SUN_AZIMUTH = 160.0     
@@ -62,11 +66,21 @@ TOUR_SPEED = 4.5         # m/s
 TOUR_LOOK_AHEAD = 6.0    
 TOUR_LOOK_SMOOTH = 3.0   
 TOUR_WAYPOINTS = [
-    (0, 1.7, 15), (-15, 1.7, 0), (-15, 1.7, -22), (0, 4.0, -26),
-    (15, 1.7, -22), (15, 1.7, 0), (10, 1.7, 20),
+    (-125.0, 1.7, 39.5),   
+    (10.0, 1.7, 39.5),     
+    (10.0, 1.7, -39.0),    
+    (-125.0, 1.7, -39.0),  
 ]
+TOUR_STOP_NAMES = [        # shown in the tour HUD, one per waypoint
+    "A1 entrance - south road",
+    "Southeast corner of Area A",
+    "North side - laboratory",
+    "West side - IU Canteen",
+]
+TOUR_CLEARANCE = 2.5       # min distance to walls (m)
+TOUR_CORNER_RADIUS = 12.0  # corner smoothing window (m)
 # UI
 SHOW_CROSSHAIR = True
-TOAST_SECONDS = 1.8          # on-screen feedback message lifetime
-HELP_AUTOHIDE_SECONDS = 12.0  # free-mode help panel collapses after this long (H toggles)
-INFO_REFRESH_SECONDS = 0.25   # F3 info panel refresh interval
+TOAST_SECONDS = 1.8          
+HELP_AUTOHIDE_SECONDS = 12.0  
+INFO_REFRESH_SECONDS = 0.25   

@@ -8,38 +8,32 @@ from graphics.procedural_textures import (facade_texture, ground_texture as make
                                           GRASS_TILE, ASPHALT_TILE, MARKED_TILE, PAVING_TILE, CONCRETE_TILE)
 from graphics.roads import polyline_strip, polygon_flat, merge_meshes
 from graphics.vegetation import build_plants
-from graphics.fence import (fence_for_polygon, oriented_box, perimeter_fence,
+from graphics.fence import (fence_for_polygon, oriented_box, perimeter_fence, PERIMETER_HEIGHT,
                             gates_from_roads)
 from graphics.stairs import Stair, stairs_mesh
 from graphics.furniture import place_benches, benches_mesh
 from scene.geometry2d import rings_to_edges, circle_hits_rings, point_in_edges
 from scene.scene import Scene, SceneObject
-from scene.road_cleanup import apply_road_edits, clip_roads_to_buildings, split_at_junctions
 DATA_DIR = getattr(config, "DATA_DIR", config.ASSET_DIR / "data")
-# Ground layers, bottom -> top (y in metres). Layers are a few mm apart so they never z-fight:
-#   walkways (under roads, so a footway crossing a street is simply covered by the asphalt)
-#   < parking < marked streets < junction patches (plain asphalt) < plain service roads < paved plazas.
 ROAD_STYLE = {
-    "tertiary":      ("asphalt_marked", 8.5, 0.034, MARKED_TILE, True),
-    "tertiary_link": ("asphalt_marked", 5.5, 0.036, MARKED_TILE, True),
-    "residential":   ("asphalt",        6.5, 0.050, ASPHALT_TILE, False),
-    "unclassified":  ("asphalt",        5.5, 0.052, ASPHALT_TILE, False),
-    "service":       ("asphalt",        5.5, 0.054, ASPHALT_TILE, False),
-    "track":         ("concrete",       3.5, 0.016, CONCRETE_TILE, False),
-    "cycleway":      ("asphalt",        3.0, 0.014, ASPHALT_TILE, False),
-    "pedestrian":    ("paving",         4.5, 0.012, PAVING_TILE, False),
-    "footway":       ("paving",         2.8, 0.010, PAVING_TILE, False),
-    "path":          ("paving",         2.2, 0.008, PAVING_TILE, False),
+    "tertiary":      ("asphalt_marked", 8.5, 0.030, MARKED_TILE, True),
+    "tertiary_link": ("asphalt_marked", 5.5, 0.032, MARKED_TILE, True),
+    "residential":   ("asphalt",        6.5, 0.034, ASPHALT_TILE, False),
+    "unclassified":  ("asphalt",        5.5, 0.036, ASPHALT_TILE, False),
+    "service":       ("asphalt",        5.5, 0.040, ASPHALT_TILE, False),
+    "track":         ("concrete",       3.5, 0.045, CONCRETE_TILE, False),
+    "cycleway":      ("asphalt",        3.0, 0.050, ASPHALT_TILE, False),
+    "pedestrian":    ("paving",         4.5, 0.055, PAVING_TILE, False),
+    "footway":       ("paving",         2.8, 0.060, PAVING_TILE, False),
+    "path":          ("paving",         2.2, 0.062, PAVING_TILE, False),
 }
-VEHICLE_KINDS = {"tertiary", "tertiary_link", "residential", "unclassified", "service"}
-JUNCTION_Y = 0.044
-GATE_KINDS = {"tertiary", "tertiary_link", "residential", "unclassified", "service"}
-PARKING_Y = 0.026
-PAVED_Y = 0.070
+PARKING_Y = 0.040
+PAVED_Y = 0.064
 ROAD_MARGIN = 300.0
 RAISED_MIN = 2.5
 ROOF_ONLY_KINDS = {"roof", "carport", "canopy"}
 SPAWN_CLEARANCE = 6.0
+GATE_KINDS = {"service", "tertiary", "tertiary_link", "residential", "unclassified"}
 def _norm(s):
     return " ".join(str(s).casefold().split())
 def load_json(path):
@@ -152,28 +146,14 @@ def add_ground_layers(scene, data, bounds, styles=None, extra_concrete=(), extra
     x0, z0, x1, z1 = bounds
     inside = lambda pts: any(x0 <= p[0] <= x1 and z0 <= p[1] <= z1 for p in pts)
     groups, count = {}, 0
-    roads = [r for r in data.get("roads", []) if r.get("kind") in styles and inside(r["points"])]
-    marked = {k for k, st in styles.items() if st[4]}
-    pieces = split_at_junctions(roads, {k: st[1] for k, st in styles.items()}, marked, VEHICLE_KINDS)
-    for k, r in enumerate(roads):
-        tex_kind, width, y, tile, full = styles[r["kind"]]
+    for k, r in enumerate(data.get("roads", [])):
+        style = styles.get(r.get("kind"))
+        if style is None or not inside(r["points"]):
+            continue
+        tex_kind, width, y, tile, full = style
         pts = r["points"]
         closed = len(pts) > 3 and pts[0] == pts[-1]
-        dy = 0.001 * (k % 3)
-        if k in pieces:
-            # marked street: markings stop before junctions, the junction itself is plain asphalt
-            for sub, plain in pieces[k]:
-                if plain:
-                    part = polyline_strip(sub, width, JUNCTION_Y + dy, ASPHALT_TILE)
-                    key = "asphalt"
-                else:
-                    part = polyline_strip(sub, width, y + dy, tile, full_width=full)
-                    key = tex_kind
-                if part is not None:
-                    groups.setdefault(key, []).append(part)
-            count += 1
-            continue
-        part = polyline_strip(pts, width, y + dy, tile, full_width=full, closed=closed)
+        part = polyline_strip(pts, width, y + 0.0015 * (k % 6), tile, full_width=full, closed=closed)
         if part is not None:
             groups.setdefault(tex_kind, []).append(part)
             count += 1
@@ -231,21 +211,6 @@ def _manual_building(i, b):
     """Convert manually defined buildings to the OSM building format."""
     return {"id": b.get("id", f"manual/{i}"), "name": b.get("name", ""), "name_en": "", "kind": b.get("kind", "yes"),
             "levels": None, "height": None, "holes": b.get("holes", []), "outer": b["outer"]}
-def _clean_roads(data, active, overrides, landscape):
-    """Apply manual road edits, then cut roads under ground-level buildings and drop dead-end stubs."""
-    roads, rep = apply_road_edits(data.get("roads", []), landscape.get("road_edits"))
-    if any(rep.values()):
-        print(f"[OSM] adjusted roads from landscape.json: removed {rep['removed']}, replaced {rep['replaced']}, added {rep['added']}")
-    if landscape.get("clip_roads_to_buildings", True):
-        rings = []
-        for b in active:
-            st = resolve_style(b, overrides)
-            if not st["roof_only"] and st["base"] < RAISED_MIN:
-                rings.append(b["outer"])
-        roads, crep = clip_roads_to_buildings(roads, rings)
-        if crep["cut"]:
-            print(f"[OSM] roads run under buildings: clipped {crep['cut']} roads, dropped {crep['dropped']} short segments")
-    return {**data, "roads": roads}
 def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=None, landscape=None):
     overrides = overrides or {"by_name": {}, "by_id": {}, "connect_doors": {}, "extra_buildings": []}
     landscape = landscape or {}
@@ -253,7 +218,6 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
     scene = Scene()
     all_buildings = list(data["buildings"]) + [_manual_building(i, b) for i, b in enumerate(overrides.get("extra_buildings", []))]
     active = [b for b in all_buildings if not resolve_style(b, overrides)["skip"]]
-    data = _clean_roads(data, active, overrides, landscape)
     extent = max([abs(c) for b in active for p in b["outer"] for c in p] + [100.0])
     G = 2.0 * (extent + 250.0)
     scene.add(_make_object(create_box((G, 0.2, G), tex_size=GRASS_TILE),
@@ -276,7 +240,7 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
                                  ground_kind=st["ground_facade"], doors=st["doors"], enterable=st["enterable"],
                                  lift=st["lift"], plinth=st["plinth"])
         except ValueError as e:
-            report.append(f"  skipped {b.get('id')}: {e}")
+            report.append(f"  bỏ qua {b.get('id')}: {e}")
             continue
         label = b.get("name") or b.get("id")
         rings = [b["outer"]] + [h for h in (b.get("holes") or [])]
@@ -333,12 +297,12 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
                 pass
         for d in geo["doors"]:
             if not d.get("ok"):
-                report.append(f"  {label}: door at {tuple(round(c, 1) for c in d['at'])} skipped ({d.get('why')})")
+                report.append(f"  {label}: cửa tại {tuple(round(c, 1) for c in d['at'])} bị bỏ ({d.get('why')})")
         if st["doors"]:
-            print(f"[OSM] {label}: {len(ok_doors)}/{len(st['doors'])} doors" + (", interior is accessible" if st["enterable"] else ""))
+            print(f"[OSM] {label}: {len(ok_doors)}/{len(st['doors'])} cửa" + (", vào được bên trong" if st["enterable"] else ""))
         if geo["forced"] or geo["holes_ignored"]:
-            report.append(f"  {label}: " + ("has inner courtyard/hole (roof closes the hole) " if geo["holes_ignored"] else "")
-                          + (f"{geo['forced']} forced edge cuts (degenerate boundary)" if geo["forced"] else ""))
+            report.append(f"  {label}: " + ("có lỗ/sân trong (mái phủ kín lỗ) " if geo["holes_ignored"] else "")
+                          + (f"{geo['forced']} lần cắt tai ép (đường viền suy biến)" if geo["forced"] else ""))
     if frame_parts:
         fv, fi = merge_meshes(frame_parts)
         scene.add(_make_object(Mesh(fv, fi), facade_texture("fence"), cast_shadow=False, specular=0.2, shininess=24.0))
@@ -357,7 +321,7 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
             scene.add(obj)
             for r in rep:
                 if not r["ok"]:
-                    report.append(f"  parking {p.get('name', '?')}: gate at {r['at']} is too far from fence; skipped")
+                    report.append(f"  bãi xe {p.get('name', '?')}: cổng tại {r['at']} cách rào quá xa, bỏ qua")
         if p.get("roof"):
             rf = p["roof"]
             h, th = float(rf.get("height", 3.2)), float(rf.get("thickness", 0.25))
@@ -383,21 +347,6 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
                 obj = _make_object(Mesh(cv, ci), facade_texture("stone"), specular=0.05)
                 obj.collider_boxes = np.array(boxes_c, np.float32)
                 scene.add(obj)
-    boundary = landscape.get("campus_boundary", {})
-    if boundary.get("fence") and boundary.get("polygon"):
-        gates = list(boundary.get("gates", []))
-        if boundary.get("auto_gates"):
-            gates.extend(gates_from_roads(boundary["polygon"], data.get("roads", []), styles,
-                                          kinds=GATE_KINDS))
-        (solid, bars), boxes, rep = perimeter_fence(
-            boundary["polygon"], gates, height=float(boundary.get("height", 2.0)))
-        obj = _make_object(Mesh(*solid), facade_texture("stone"), cast_shadow=False, specular=0.2)
-        obj.collider_boxes = boxes
-        scene.add(obj)
-        scene.add(_make_object(Mesh(*bars), facade_texture("fence"), cast_shadow=False, specular=0.2))
-        for gate in rep:
-            if not gate["ok"]:
-                report.append(f"  campus fence gate at {gate['at']} is too far from the fence; skipped")
     all_pts = np.array([p for b in active for p in b["outer"]], dtype=np.float64)
     extra_paving, paved_edges = [], [rings_to_edges([s.footprint()]) for s in stairs]
     if len(all_pts):
@@ -436,10 +385,41 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
             obj.collider_boxes = bboxes
             scene.add(obj)
             scene.benches = bench_placements
-            print(f"[OSM] {len(bench_placements)} stone benches (3 seats each)")
+            print(f"[OSM] {len(bench_placements)} ghế đá (mỗi ghế 3 chỗ ngồi)")
         n_roads, n_groups = add_ground_layers(scene, data, bounds_all, styles, extra_concrete, extra_paving)
-        print(f"[OSM] placed {n_roads} roads/walkways/parking areas ({n_groups} texture groups); {len(stairs)} stairs")
+        print(f"[OSM] đã trải {n_roads} đường/lối đi/bãi xe ({n_groups} nhóm texture); {len(stairs)} cầu thang")
+    boundary = landscape.get("campus_boundary", {})
+    if boundary.get("fence", False) and boundary.get("polygon"):
+        ring = [tuple(p) for p in boundary["polygon"]]
+        gates = [dict(g) for g in boundary.get("gates", [])]
+        if boundary.get("auto_gates", True):
+            gates += gates_from_roads(ring, data.get("roads", []), styles,
+                                      kinds=GATE_KINDS)
+        (solid_mesh, bar_mesh), boxes, fence_report = perimeter_fence(
+            ring, gates, height=float(boundary.get("height", PERIMETER_HEIGHT)))
+        solid_obj = _make_object(Mesh(*solid_mesh), facade_texture("stone"),
+                                 cast_shadow=True, specular=0.10, shininess=24.0)
+        solid_obj.collider_boxes = boxes
+        scene.add(solid_obj)
+        bars_obj = _make_object(Mesh(*bar_mesh), facade_texture("fence"),
+                                cast_shadow=True, specular=0.22, shininess=32.0)
+        bars_obj.collider_boxes = boxes
+        scene.add(bars_obj)
+        for r in fence_report:
+            if not r["ok"]:
+                report.append(f"  rào campus: cổng tại {r['at']} nằm ngoài ranh giới")
+        print(f"[OSM] rào campus {len(ring)} cạnh, {len(gates)} cổng")
     scene.tour_waypoints, scene.tour_info = None, None
+    cfg_points = getattr(config, "TOUR_WAYPOINTS", None)
+    if cfg_points and len(cfg_points) >= 3:
+        # The guided tour follows the corner waypoints in config.py (loop around the campus).
+        tour_spec = {
+            "eye_height": float(cfg_points[0][1]),
+            "clearance": float(getattr(config, "TOUR_CLEARANCE", 2.5)),
+            "corner_smoothing": float(getattr(config, "TOUR_CORNER_RADIUS", 12.0)),
+            "stops": [{"name": f"Waypoint {i + 1}", "free": [[float(p[0]), float(p[2])]]}
+                      for i, p in enumerate(cfg_points)],
+        }
     if tour_spec:
         try:
             from scene.tour_route import build_tour
@@ -447,13 +427,13 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
                               eye_height=getattr(config, "EYE_HEIGHT", 1.7))
             scene.tour_waypoints, scene.tour_info = tour["waypoints"], tour
             speed = getattr(config, "TOUR_SPEED", 3.5)
-            print(f"[Tour] {len(tour['waypoints'])} waypoints, {tour['length']:.0f} m "
-                  f"(~{tour['length'] / speed / 60:.1f} minutes at {speed} m/s), minimum wall clearance {tour['clearance']:.1f} m")
+            print(f"[Tour] {len(tour['waypoints'])} waypoint, dài {tour['length']:.0f} m "
+                  f"(~{tour['length'] / speed / 60:.1f} phút ở {speed} m/s), cách tường tối thiểu {tour['clearance']:.1f} m")
             for w in tour["warnings"]:
-                print("[Tour] warning:", w)
+                print("[Tour] cảnh báo:", w)
         except Exception as e:
             import traceback
-            print(f"[Tour] Could not build the automatic route ({e}) -> using config.TOUR_WAYPOINTS:")
+            print(f"[Tour] Không dựng được tuyến tự động ({e}) -> dùng config.TOUR_WAYPOINTS:")
             traceback.print_exc()
     (sx, sz), yaw = find_spawn({"buildings": active}, collider_edges)
     scene.spawn_pos = (sx, config.EYE_HEIGHT, sz)
@@ -489,17 +469,17 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
                 obj.collider_boxes = boxes
                 scene.add(obj)
             detail = ", ".join(f"{k.replace('zone:', '')}={v}" for k, v in stats.items() if v)
-            print(f"[Trees] {len(plants)} trees/shrubs ({detail}); {len(boxes)} collidable trunks")
+            print(f"[Cây] {len(plants)} cây/bụi ({detail}); {len(boxes)} thân cây có va chạm")
         scene.plants = plants
     try:
         from scene.traffic import populate_traffic
         populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=(sx, sz))
     except Exception as e:
         import traceback
-        print(f"[Traffic] Could not create cars/pedestrians ({e}) -> skipped:")
+        print(f"[Traffic] Không khởi tạo được phương tiện/người đi bộ: {e}")
         traceback.print_exc()
-    print(f"[OSM] {len(active)}/{len(all_buildings)} buildings ({len(all_buildings) - len(active)} skipped) -> "
-          f"{len(scene.objects)} objects ({n_walls} wall groups); spawn point ({sx:.1f}, {sz:.1f})")
+    print(f"[OSM] {len(active)}/{len(all_buildings)} tòa nhà (đã bỏ {len(all_buildings) - len(active)} tòa skip) -> "
+          f"{len(scene.objects)} vật thể ({n_walls} nhóm tường); điểm xuất phát ({sx:.1f}, {sz:.1f})")
     for line in report:
-        print("[OSM] warning:" + line)
+        print("[OSM] cảnh báo:" + line)
     return scene
