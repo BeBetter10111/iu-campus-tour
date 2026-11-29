@@ -1,4 +1,6 @@
 import numpy as np
+
+import config
 from graphics import math3d as m3d
 
 
@@ -71,7 +73,7 @@ class Scene:
         self.objects.sort(key=lambda o: id(o.texture))   
         return obj
 
-    def draw(self, shader):
+    def draw(self, shader, eye=None):
         shader.set_int("uTexture", 0)
         last_texture = None
         for obj in self.objects:
@@ -83,19 +85,27 @@ class Scene:
             shader.set_float("uSpecular", obj.specular)
             shader.set_float("uShininess", obj.shininess)
             obj.mesh.draw()
-        self._draw_dynamic(shader, depth=False)
+        self._draw_dynamic(shader, depth=False, eye=eye,
+                           max_dist=getattr(config, "DYNAMIC_DRAW_DISTANCE", None))
 
-    def draw_depth(self, shader):
+    def draw_depth(self, shader, eye=None):
         for obj in self.objects:
             if obj.cast_shadow:
                 shader.set_mat4("uModel", obj.model)
                 obj.mesh.draw()
-        self._draw_dynamic(shader, depth=True)
+        self._draw_dynamic(shader, depth=True, eye=eye,
+                           max_dist=getattr(config, "DYNAMIC_SHADOW_DISTANCE", None))
 
-    def _draw_dynamic(self, shader, depth):
+    def _draw_dynamic(self, shader, depth, eye=None, max_dist=None):
+        """Draw moving props; with ``eye`` given, skip those farther than ``max_dist`` (XZ)."""
         last_texture = None
+        cull = eye is not None and max_dist
+        if cull:
+            ex, ez, r2 = float(eye[0]), float(eye[2]), float(max_dist) ** 2
         for obj in self.dynamic:
             if depth and not obj.cast_shadow:
+                continue
+            if cull and (obj.model[0, 3] - ex) ** 2 + (obj.model[2, 3] - ez) ** 2 > r2:
                 continue
             if not depth and obj.texture is not last_texture:
                 obj.texture.bind(0)

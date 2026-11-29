@@ -55,6 +55,25 @@ def _uv(i):
     return (q + 0.5) / PALETTE_N, (r + 0.5) / PALETTE_N
 
 
+class Blockers(list):
+    """Building footprints (edge arrays) + their bounding boxes, so point tests can skip
+    far-away buildings cheaply. Behaves exactly like the plain list it wraps."""
+
+    def __init__(self, edge_sets):
+        super().__init__(edge_sets)
+        self.boxes = [(e[:, [0, 2]].min(), e[:, [1, 3]].min(), e[:, [0, 2]].max(), e[:, [1, 3]].max())
+                      if len(e) else (np.inf, np.inf, -np.inf, -np.inf) for e in self]
+
+
+def _near(blockers, x, z, margin=0.0):
+    """Edge sets of ``blockers`` whose bounding box (grown by ``margin``) contains (x, z)."""
+    boxes = getattr(blockers, "boxes", None)
+    if boxes is None:
+        return blockers
+    return [e for e, (x0, z0, x1, z1) in zip(blockers, boxes)
+            if x0 - margin <= x <= x1 + margin and z0 - margin <= z <= z1 + margin]
+
+
 # meshes
 def _part(cx, cy, cz, sx, sy, sz, colour):
     """One axis-aligned box (centre + size) painted with a single palette colour."""
@@ -247,7 +266,7 @@ class Agent:
         if trees is not None and len(trees):
             if np.any((trees[:, 0] - x) ** 2 + (trees[:, 1] - z) ** 2 < trees[:, 2] ** 2):
                 return False
-        return not any(circle_hits_rings(x, z, WALL_CLEARANCE, e) for e in blockers)
+        return not any(circle_hits_rings(x, z, WALL_CLEARANCE, e) for e in _near(blockers, x, z, WALL_CLEARANCE))
 
     def _path_clear(self, p_from, p_to, blockers, trees):
         """Sideways step from offset ``p_from`` to ``p_to`` touches no tree and no building."""
@@ -339,7 +358,7 @@ class Agent:
             a, b = self.nxt, self._choose_next()
             self._set_edge(a, b)
         tx, tz = self._target()
-        if any(point_in_edges(tx, tz, e) for e in blockers):    # never step into a building
+        if any(point_in_edges(tx, tz, e) for e in _near(blockers, tx, tz)):    # never step into a building
             a, b = self.nxt, self.node
             self.s = max(0.0, self._edge_len - self.s)
             self._set_edge(a, b)
@@ -361,9 +380,18 @@ class Agent:
         half_w = 1.25 if self.kind == "car" else 0.55
         c, s = math.cos(self.yaw), math.sin(self.yaw)
         pts = [(player[0], player[1], 0.35)] if player is not None else []
+        # cheap distance pre-check: a circle can only block if it lies inside the look-ahead box,
+        # i.e. within hypot(gap + r + length/2, half_w + r) <= gap + length/2 + half_w + 2r of this
+        # agent; other agents farther than that are skipped (same result, far fewer circles)
+        x, z, base = self.x, self.z, gap + self.length / 2 + half_w
         for o in others:
-            if o is not self:
-                pts.extend(o.circles())
+            if o is self:
+                continue
+            reach = base + o.radius + (o.length / 2 if o.length > o.radius else o.radius)
+            dx, dz = o.x - x, o.z - z
+            if dx > reach or -dx > reach or dz > reach or -dz > reach:
+                continue
+            pts.extend(o.circles())
         for (px, pz, r) in pts:
             dx, dz = px - self.x, pz - self.z
             fwd, lat = dx * c + dz * s, -dx * s + dz * c
@@ -382,7 +410,7 @@ class Agent:
 class TrafficSystem:
     def __init__(self, agents, blockers, trees=None):
         self.agents = agents
-        self.blockers = blockers
+        self.blockers = blockers if isinstance(blockers, Blockers) else Blockers(blockers)
         self.trees = np.asarray(trees if trees is not None else [], np.float32).reshape(-1, 3)
         self.cars = [a for a in agents if a.kind == "car"]
 

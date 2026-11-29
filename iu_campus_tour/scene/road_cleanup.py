@@ -220,3 +220,58 @@ def split_at_junctions(roads, widths, marked_kinds, vehicle_kinds, step=0.5, pad
                 merged.append(list(r))
         result[i] = [(_slice(P, cum, a, b), is_plain) for a, b, is_plain in merged if b - a > 1e-6]
     return result
+
+
+CROSSING_WIDTH = 3.0      # m along the street (how wide the zebra is)
+CROSSING_INSET = 0.35     # m kept free at each kerb so the stripes do not reach the road edge
+
+
+def find_crossings(roads, widths, vehicle_kinds, walk_kinds, merge_dist=4.0):
+    """Zebra crossings where a walkway really crosses a street.
+
+    Returns quads ``[(x, z, u, v) * 4]``: aligned with the street, ``u`` measured in metres
+    across the carriageway (the stripe texture repeats every metre), ``v`` along it.
+    A walkway that merely ends at the street (no continuation on the far side) gets none.
+    """
+    streets = [(np.asarray(r["points"], float), widths[r["kind"]] / 2)
+               for r in roads if r.get("kind") in vehicle_kinds and len(r["points"]) > 1]
+    walks = [np.asarray(r["points"], float)
+             for r in roads if r.get("kind") in walk_kinds and len(r["points"]) > 1]
+    found = []                                     # (x, z, street index)
+    quads = []
+    for W in walks:
+        wcum = np.concatenate([[0.0], np.cumsum(np.hypot(*(W[1:] - W[:-1]).T))])
+        for si, (S, hw) in enumerate(streets):
+            lo, hi = S.min(0) - hw, S.max(0) + hw
+            if (W[:, 0].max() < lo[0] or W[:, 0].min() > hi[0]
+                    or W[:, 1].max() < lo[1] or W[:, 1].min() > hi[1]):
+                continue
+            for k, (a, b) in enumerate(zip(W[:-1], W[1:])):
+                for c, d in zip(S[:-1], S[1:]):
+                    r, s = b - a, d - c
+                    den = r[0] * s[1] - r[1] * s[0]
+                    if abs(den) < 1e-9:
+                        continue
+                    w = c - a
+                    t = (w[0] * s[1] - w[1] * s[0]) / den
+                    u = (w[0] * r[1] - w[1] * r[0]) / den
+                    if not (-1e-6 <= t <= 1 + 1e-6 and -1e-6 <= u <= 1 + 1e-6):
+                        continue
+                    p = a + r * t
+                    at = wcum[k] + t * float(np.hypot(*r))
+                    # the walkway must continue on both sides of the street centre line
+                    if at < 0.8 * hw or wcum[-1] - at < 0.8 * hw:
+                        continue
+                    if any(j == si and np.hypot(p[0] - x, p[1] - z) < merge_dist for x, z, j in found):
+                        continue
+                    found.append((p[0], p[1], si))
+                    sd = s / max(np.hypot(*s), 1e-12)          # along the street
+                    n = np.array([-sd[1], sd[0]])              # across the street
+                    half_u = max(hw - CROSSING_INSET, 0.5)
+                    half_v = CROSSING_WIDTH / 2
+                    quad = []
+                    for cu, cv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+                        q = p + n * (cu * half_u) + sd * (cv * half_v)
+                        quad.append((float(q[0]), float(q[1]), cu * half_u, cv * half_v))
+                    quads.append(quad)
+    return quads

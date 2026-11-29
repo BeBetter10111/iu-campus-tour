@@ -159,6 +159,13 @@ def asphalt_array(size=256, marked=False, seed=11):
     return img
 
 
+def crossing_array(size=64):
+    """Zebra crossing: one 1 m period across the street = 0.5 m white bar + 0.5 m asphalt."""
+    img = asphalt_array(size=size, seed=13)
+    img[:, : size // 2, :3] = np.clip(img[:, : size // 2, :3].astype(int) + 165, 0, 236).astype(np.uint8)
+    return img
+
+
 def paving_array(size=256, seed=5):
     """Generate a paving texture array."""
     rng = np.random.default_rng(seed)
@@ -210,7 +217,7 @@ def sidewalk_array(size=256, seed=9):
 
 _GROUND = {"grass": lambda: grass_array(), "asphalt": lambda: asphalt_array(),
            "asphalt_marked": lambda: asphalt_array(marked=True), "paving": lambda: paving_array(),
-           "concrete": lambda: concrete_array(), "sidewalk": lambda: sidewalk_array()}
+           "concrete": lambda: concrete_array(), "crossing": lambda: crossing_array(), "sidewalk": lambda: sidewalk_array()}
 _ground_cache = {}
 
 

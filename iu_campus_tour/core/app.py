@@ -1,5 +1,6 @@
 from enum import Enum
 
+import numpy as np
 import pygame
 from OpenGL.GL import (
     glClearColor, glClear, glEnable,
@@ -61,7 +62,8 @@ class App:
         self.collision.dynamic_source = getattr(self.scene, "traffic", None)
 
         tour_points = getattr(self.scene, "tour_waypoints", None) or config.TOUR_WAYPOINTS
-        self.tour = TourController(CatmullRomPath(tour_points, closed=True))
+        self.tour = TourController(CatmullRomPath(tour_points, closed=True), height_fn=self._ground_at,
+                                   clear_fn=self._tour_spot_clear)
 
         self.overlay = Overlay()
         self.menu = MenuUI(self.overlay)
@@ -111,6 +113,11 @@ class App:
         elif new_mode == Mode.TOUR:
             self._set_mouse_capture(True)
             self.tour.start(self.camera)
+
+    def _tour_spot_clear(self, x, z):
+        """The guided tour may step aside to (x, z) only if no wall, fence or tree is there."""
+        y = self._ground_at(x, z) + config.EYE_HEIGHT
+        return not self.collision.collides(np.array([x, y, z], dtype=np.float32))
 
     def _respawn(self):
         self.camera.position[:] = self.SPAWN_POS
@@ -223,7 +230,11 @@ class App:
             elif key == pygame.K_h:
                 self.help_visible, self.help_timer = not self.help_visible, 0.0
 
-        if key == pygame.K_b:
+        if key == pygame.K_t:
+            self.light.paused = not self.light.paused
+            self.toast.show(f"Time paused at {self.light.time_label}" if self.light.paused
+                            else "Day/night cycle running")
+        elif key == pygame.K_b:
             self.use_blinn = not self.use_blinn
             self.toast.show("Specular: Blinn-Phong" if self.use_blinn else "Specular: Phong")
         elif key == pygame.K_n:
@@ -261,7 +272,8 @@ class App:
 
         elif self.mode == Mode.TOUR:
             pygame.mouse.get_rel()
-            self.tour.update(self.camera, dt)
+            traffic = getattr(self.scene, "traffic", None)
+            self.tour.update(self.camera, dt, obstacles=traffic.circles() if traffic is not None else None)
 
         self.scene.update_dynamic(
             dt,
@@ -298,7 +310,7 @@ class App:
         self.shadow_map.begin()
         self.depth_shader.use()
         self.depth_shader.set_mat4("uLightSpace", self.light.light_space)
-        self.scene.draw_depth(self.depth_shader)
+        self.scene.draw_depth(self.depth_shader, eye=self.camera.position)
         self.shadow_map.end(self.window.width, self.window.height)
 
     def _render(self):
@@ -328,8 +340,8 @@ class App:
         s.set_int("uShadowMap", 1)
         self.shadow_map.bind(1)
 
-        self.scene.draw(s)
-        self.skybox.draw(view, proj, self.light.direction, self.light.color)
+        self.scene.draw(s, eye=self.camera.position)
+        self.skybox.draw(view, proj, self.light.sun_direction, self.light.color)
 
         self._render_ui()
 
@@ -350,7 +362,8 @@ class App:
             return
 
         name, _ = compass_text(self.camera.front)
-        ov.draw_at(texts["compass"].get([f"Heading: {name}"], title=False, font_size=18, pad=10,
+        clock = self.light.time_label + (" (paused)" if self.light.paused else "")
+        ov.draw_at(texts["compass"].get([f"Heading: {name}    {clock}"], title=False, font_size=18, pad=10,
                                         align="center", min_size=(150, 0)),
                    w, h, anchor="topright")
 
@@ -367,7 +380,8 @@ class App:
                     "Controls",
                     "W A S D: move    Shift: run    Mouse: look",
                     "G: fly (Q/E for up/down)    R: return to spawn",
-                    "TAB: release/capture mouse    M: menu    H: hide help",
+                    "SPACE: jump    T: pause/resume day-night    TAB: release mouse",
+                    "M: menu    H: hide help",
                     "Advanced: B Phong/Blinn   N shadows   F2 debug   F3 info",
                 ], font_size=18, pad=14)
             else:
@@ -385,12 +399,12 @@ class App:
 
         elif self.mode == Mode.TOUR:
             progress = self.tour.progress()
-            state = "PAUSED" if self.tour.paused else "RUNNING"
+            state = "PAUSED" if self.tour.paused else ("WAITING" if self.tour.waiting else "RUNNING")
             lines = [f"Tour: {int(progress * 100)}%  ({state})  {self.tour.speed:.1f} m/s"]
             status = stop_status(self.tour_stops, progress)
             if status:
                 lines += [f"Now at: {status[0]}", f"Next: {status[1]}"]
-            lines.append("SPACE pause   +/- speed   M menu")
+            lines.append("SPACE pause   +/- speed   T time   M menu")
             x, y, tw, th = ov.draw_at(texts["tour"].get(lines, title=False, font_size=20, pad=14),
                                       w, h, anchor="topleft")
             by = y + th + 6

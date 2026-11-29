@@ -9,7 +9,7 @@ MSAA_SAMPLES = 4
 GL_MAJOR = 3
 GL_MINOR = 3            
 
-GL_ERROR_CHECKING = True
+GL_ERROR_CHECKING = False
 
 # Render
 CLEAR_COLOR = (0.53, 0.81, 0.92, 1.0)   #
@@ -47,8 +47,8 @@ SUN_ELEVATION = 35.0
 SUN_COLOR = (1.0, 0.95, 0.85)
 SUN_INTENSITY = 1.0
 AMBIENT_COLOR = (0.25, 0.28, 0.35)   
-DAY_NIGHT_DURATION = 240.0
-DAY_NIGHT_START_PHASE = 0.30
+DAY_NIGHT_DURATION = 600.0   # seconds for one full day (T pauses the clock)
+DAY_NIGHT_START_PHASE = 0.35  # 0 = midnight, 0.5 = noon -> start around 08:24
 
 # Shadow mapping
 SHADOW_MAP_SIZE = 2048
@@ -56,6 +56,10 @@ SHADOW_RADIUS = 80.0
 SHADOW_DISTANCE = 150.0     
 SHADOW_BIAS = 0.0002        
 SHADOW_NORMAL_OFFSET = 1.0  
+
+# Moving cars / pedestrians farther than this are not drawn 
+DYNAMIC_DRAW_DISTANCE = 180.0
+DYNAMIC_SHADOW_DISTANCE = 90.0   # ~ SHADOW_RADIUS: outside it their shadows are not visible anyway
 
 # Player and collision
 PLAYER_RADIUS = 0.3     
@@ -71,7 +75,7 @@ TOUR_WAYPOINTS = [
     (10.0, 1.7, -39.0),    
     (-125.0, 1.7, -39.0),  
 ]
-TOUR_STOP_NAMES = [        # shown in the tour HUD, one per waypoint
+TOUR_STOP_NAMES = [        
     "A1 entrance - south road",
     "Southeast corner of Area A",
     "North side - laboratory",
