@@ -1,37 +1,29 @@
-from functools import lru_cache
-
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from OpenGL.GL import (
-    glEnable, glDisable, glBlendFunc, glIsEnabled,
+    glEnable, glDisable, glBlendFunc, glUniform4f,
     GL_BLEND, GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA,
     GL_DEPTH_TEST, GL_CULL_FACE,
 )
 
-import config
 from graphics.mesh import Mesh
 from graphics.shader import Shader
 from graphics.texture import Texture
 
-# Bundled font first (guaranteed Vietnamese glyphs), then common system fonts.
-_FALLBACK_REGULAR = ("arial.ttf", "DejaVuSans.ttf", "NotoSans-Regular.ttf", "segoeui.ttf")
-_FALLBACK_BOLD = ("arialbd.ttf", "DejaVuSans-Bold.ttf", "NotoSans-Bold.ttf", "segoeuib.ttf")
 
-
-@lru_cache(maxsize=64)
-def load_font(size, bold=False):
-    """Return a cached PIL font of the given pixel size."""
-    primary = getattr(config, "FONT_BOLD" if bold else "FONT_REGULAR", None)
-    candidates = ([str(primary)] if primary else []) + list(_FALLBACK_BOLD if bold else _FALLBACK_REGULAR)
-    for name in candidates:
+def _load_font(name, point_size):
+    """Load a TrueType font, falling back to Arial and then Pillow's built-in font."""
+    for candidate in (name, "arial.ttf"):
         try:
-            return ImageFont.truetype(name, size)
+            return ImageFont.truetype(candidate, point_size)
         except OSError:
-            continue
-    return ImageFont.load_default(size=size)
+            pass
+    return ImageFont.load_default(size=point_size)
 
 
 class Overlay:
+    """Draws textured 2D panels (menu, hints, HUD) on top of the 3D view."""
+
     def __init__(self):
         self.shader = Shader.from_files("ui.vert", "ui.frag")
         vertices = np.array([
@@ -42,64 +34,37 @@ class Overlay:
         ], dtype=np.float32)
         indices = np.array([0, 1, 2, 0, 2, 3], dtype=np.uint32)
         self.quad = Mesh(vertices, indices)
-        self._white = Texture(np.full((1, 1, 4), 255, dtype=np.uint8))
 
     def make_text_texture(self, lines, size=None, title=True, font_size=30,
-                          min_size=None, pad=20, align="left",
-                          bg=(0, 0, 0, 150), colors=None):
-        """Render text lines into an RGBA texture.
-
-        align: "left" | "center" | "right" (per line, inside the box).
-        bg: RGBA background. colors: optional per-line RGB(A) tuples (None = white).
-        """
+                          min_size=None, pad=20):
+        """Render white text lines on a translucent black box; the first line is a bold title."""
         lines = [str(line) for line in lines]
         fonts = []
         for index, line in enumerate(lines):
             is_title = title and index == 0 and bool(line)
-            fonts.append(load_font(font_size + 8 if is_title else font_size, bold=is_title))
+            fonts.append(_load_font("arialbd.ttf" if is_title else "arial.ttf",
+                                    font_size + 8 if is_title else font_size))
 
         boxes = [font.getbbox(line or " ") for line, font in zip(lines, fonts)]
         line_heights = [max(font_size, box[3] - box[1]) for box in boxes]
         gap = max(4, font_size // 3)
         content_width = max((box[2] - box[0] for box in boxes), default=font_size)
         content_height = sum(line_heights) + gap * max(0, len(lines) - 1)
-        natural_size = (content_width + 2 * pad, content_height + 2 * pad)
-        width, height = size or natural_size
+        width, height = size or (content_width + 2 * pad, content_height + 2 * pad)
         if min_size is not None:
-            width = max(width, min_size[0])
-            height = max(height, min_size[1])
-        if align != "left" and min_size is not None and size is None:
-            # keep the text block vertically centred when the box was enlarged
-            y = max(pad, (height - content_height) // 2)
-        else:
-            y = pad
+            width, height = max(width, min_size[0]), max(height, min_size[1])
 
-        img = Image.new("RGBA", (width, height), tuple(bg))
+        img = Image.new("RGBA", (width, height), (0, 0, 0, 150))
         draw = ImageDraw.Draw(img)
-        for i, (line, font, box, line_height) in enumerate(zip(lines, fonts, boxes, line_heights)):
+        y = pad
+        for line, font, box, line_height in zip(lines, fonts, boxes, line_heights):
             if line:
-                text_w = box[2] - box[0]
-                if align == "center":
-                    x = (width - text_w) // 2 - box[0]
-                elif align == "right":
-                    x = width - pad - text_w - box[0]
-                else:
-                    x = pad
-                color = colors[i] if colors and i < len(colors) and colors[i] else (255, 255, 255, 255)
-                if len(color) == 3:
-                    color = (*color, 255)
-                draw.text((x, y - box[1]), line, font=font, fill=tuple(color))
+                draw.text((pad, y - box[1]), line, font=font, fill=(255, 255, 255, 255))
             y += line_height + gap
-        img = img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)
-        return Texture(np.asarray(img))
+        return Texture(np.asarray(img.transpose(Image.Transpose.FLIP_TOP_BOTTOM)))
 
-    def draw_at(self, texture, screen_width, screen_height, anchor="center", margin=20,
-                offset=(0, 0), tint=(1.0, 1.0, 1.0, 1.0)):
-        """Draw a texture anchored on screen and return its pixel rect.
-
-        anchor: center, topleft, topcenter, topright, bottomleft, bottomcenter, bottomright.
-        offset: (dx, dy) in pixels, +y moves down. Returns (x, y_from_top, w, h) in pixels.
-        """
+    def draw_at(self, texture, screen_width, screen_height, anchor="center", margin=20):
+        """Draw a texture at its pixel size (shrunk to fit) at a screen anchor."""
         if screen_width <= 0 or screen_height <= 0 or margin < 0:
             raise ValueError("Screen dimensions must be positive and margin non-negative")
 
@@ -109,42 +74,21 @@ class Overlay:
         width = texture.width * scale * 2 / screen_width
         height = texture.height * scale * 2 / screen_height
         left = -1 + 2 * margin / screen_width
-        right = 1 - width - 2 * margin / screen_width
         bottom = -1 + 2 * margin / screen_height
-        top = 1 - height - 2 * margin / screen_height
 
-        horizontal = {"left": left, "center": -width / 2, "right": right}
-        vertical = {"top": top, "center": -height / 2, "bottom": bottom}
-        anchors = {"center": ("center", "center"),
-                   "topleft": ("left", "top"), "topcenter": ("center", "top"),
-                   "topright": ("right", "top"), "bottomleft": ("left", "bottom"),
-                   "bottomcenter": ("center", "bottom"), "bottomright": ("right", "bottom")}
-        if anchor not in anchors:
+        if anchor == "center":
+            x, y = -width / 2, -height / 2
+        elif anchor == "bottomleft":
+            x, y = left, bottom
+        elif anchor == "topleft":
+            x, y = left, 1 - height - 2 * margin / screen_height
+        else:
             raise ValueError(f"Unsupported overlay anchor: {anchor}")
-        h_key, v_key = anchors[anchor]
 
-        x = horizontal[h_key] + 2 * offset[0] / screen_width
-        y = vertical[v_key] - 2 * offset[1] / screen_height
-        self.draw(texture, (x, y, width, height), tint)
-        return ((x + 1) * 0.5 * screen_width,
-                (1 - (y + height)) * 0.5 * screen_height,
-                width * 0.5 * screen_width,
-                height * 0.5 * screen_height)
+        self.draw(texture, (x, y, width, height))
 
-    def fill_rect(self, x, y, w, h, color, screen_width, screen_height):
-        """Draw a solid RGBA rectangle; x, y are pixels from the top-left corner."""
-        if screen_width <= 0 or screen_height <= 0:
-            return
-        rect = (2 * x / screen_width - 1,
-                1 - 2 * (y + h) / screen_height,
-                2 * w / screen_width,
-                2 * h / screen_height)
-        self.draw(self._white, rect, color)
-
-    def draw(self, texture, rect, tint=(1.0, 1.0, 1.0, 1.0)):
-        """Draw a texture into a rect given as (x, y, w, h) in NDC (bottom-left origin)."""
-        depth, cull, blend = (glIsEnabled(GL_DEPTH_TEST), glIsEnabled(GL_CULL_FACE),
-                              glIsEnabled(GL_BLEND))
+    def draw(self, texture, rect):
+        """Draw a texture into rect = (x, y, width, height) in normalized device coordinates."""
         glDisable(GL_DEPTH_TEST)
         glDisable(GL_CULL_FACE)
         glEnable(GL_BLEND)
@@ -152,14 +96,10 @@ class Overlay:
 
         self.shader.use()
         self.shader.set_int("uTex", 0)
-        self.shader.set_vec4("uRect", *rect)
-        self.shader.set_vec4("uTint", *tint)
+        glUniform4f(self.shader._loc("uRect"), *rect)
         texture.bind(0)
         self.quad.draw()
 
-        if not blend:
-            glDisable(GL_BLEND)
-        if depth:
-            glEnable(GL_DEPTH_TEST)
-        if cull:
-            glEnable(GL_CULL_FACE)
+        glDisable(GL_BLEND)
+        glEnable(GL_DEPTH_TEST)
+        glEnable(GL_CULL_FACE)

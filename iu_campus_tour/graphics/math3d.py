@@ -1,3 +1,5 @@
+"""4x4 matrix helpers (row-major, column vectors; uploaded with transpose=GL_TRUE)."""
+
 import numpy as np
 
 F32 = np.float32

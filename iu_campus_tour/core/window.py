@@ -10,51 +10,37 @@ import config
 class Window:
     def __init__(self, width=config.WINDOW_WIDTH, height=config.WINDOW_HEIGHT):
         pygame.init()
-
-        pygame.display.gl_set_attribute(pygame.GL_CONTEXT_MAJOR_VERSION, config.GL_MAJOR)
-        pygame.display.gl_set_attribute(pygame.GL_CONTEXT_MINOR_VERSION, config.GL_MINOR)
-        pygame.display.gl_set_attribute(
-            pygame.GL_CONTEXT_PROFILE_MASK, pygame.GL_CONTEXT_PROFILE_CORE
-        )
-        pygame.display.gl_set_attribute(pygame.GL_DEPTH_SIZE, 24)  
-
-        if config.MSAA_SAMPLES > 0:
-            pygame.display.gl_set_attribute(pygame.GL_MULTISAMPLEBUFFERS, 1)
-            pygame.display.gl_set_attribute(pygame.GL_MULTISAMPLESAMPLES, config.MSAA_SAMPLES)
-
-        flags = pygame.OPENGL | pygame.DOUBLEBUF | pygame.RESIZABLE
-        # Weaker GPUs / remote desktops may lack MSAA or vsync: degrade step by step.
-        vsync = 1 if config.VSYNC else 0
-        attempts = [("", vsync, True), ("MSAA", vsync, False), ("MSAA + vsync", 0, False)]
-        for label, vs, msaa in attempts:
-            if not msaa:
-                pygame.display.gl_set_attribute(pygame.GL_MULTISAMPLEBUFFERS, 0)
-                pygame.display.gl_set_attribute(pygame.GL_MULTISAMPLESAMPLES, 0)
-            try:
-                pygame.display.set_mode((width, height), flags, vsync=vs)
-                break
-            except pygame.error as exc:
-                if (label, vs, msaa) == attempts[-1]:
-                    raise
-                print(f"[Window] Could not create window ({exc}) -> retrying without "
-                      f"{attempts[attempts.index((label, vs, msaa)) + 1][0]}")
+        self._open((width, height))
         pygame.display.set_caption(config.WINDOW_TITLE)
-
         self.width, self.height = width, height
-        self.minimized = False
         glViewport(0, 0, width, height)
         self._print_gl_info()
+
+    @staticmethod
+    def _open(size):
+        """Create the OpenGL window, dropping vsync and then MSAA if the driver lacks them."""
+        attempts = [(config.VSYNC, config.MSAA_SAMPLES), (False, config.MSAA_SAMPLES), (False, 0)]
+        for i, (vsync, msaa) in enumerate(attempts):
+            pygame.display.gl_set_attribute(pygame.GL_CONTEXT_MAJOR_VERSION, config.GL_MAJOR)
+            pygame.display.gl_set_attribute(pygame.GL_CONTEXT_MINOR_VERSION, config.GL_MINOR)
+            pygame.display.gl_set_attribute(pygame.GL_CONTEXT_PROFILE_MASK, pygame.GL_CONTEXT_PROFILE_CORE)
+            pygame.display.gl_set_attribute(pygame.GL_DEPTH_SIZE, 24)
+            pygame.display.gl_set_attribute(pygame.GL_MULTISAMPLEBUFFERS, 1 if msaa > 0 else 0)
+            pygame.display.gl_set_attribute(pygame.GL_MULTISAMPLESAMPLES, msaa if msaa > 0 else 0)
+            try:
+                pygame.display.set_mode(size, pygame.OPENGL | pygame.DOUBLEBUF | pygame.RESIZABLE,
+                                        vsync=1 if vsync else 0)
+                return
+            except pygame.error as e:
+                if i == len(attempts) - 1:
+                    raise
+                print(f"[Window] {e} -> thử lại không có vsync/MSAA")
 
     @property
     def aspect(self):
         return self.width / max(self.height, 1)
 
     def resize(self, width, height):
-        # A minimised window reports 0x0: keep the last valid size and skip rendering.
-        if width <= 0 or height <= 0:
-            self.minimized = True
-            return
-        self.minimized = False
         self.width, self.height = width, height
         glViewport(0, 0, width, height)
 

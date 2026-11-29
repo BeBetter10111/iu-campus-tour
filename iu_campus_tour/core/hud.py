@@ -1,4 +1,5 @@
 import math
+import textwrap
 
 import config
 
@@ -24,6 +25,14 @@ def stop_status(stops, progress):
         if frac <= progress:
             current = i
     return stops[current][0], stops[(current + 1) % len(stops)][0]
+
+
+def wrap_lines(lines, width=64):
+    """Wrap each text line to at most ``width`` characters (empty lines are kept)."""
+    out = []
+    for line in lines:
+        out += textwrap.wrap(str(line), width) or [""]
+    return out
 
 
 class CachedText:

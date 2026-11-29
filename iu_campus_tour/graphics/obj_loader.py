@@ -3,11 +3,12 @@ from graphics.mesh import Mesh
 
 
 def load_obj(path):
+    """Load a Wavefront OBJ (v/vt/vn/f, polygons fanned into triangles) as a Mesh."""
     positions, uvs, normals = [], [], []
     vertices, indices = [], []
-    vertex_map = {}   
+    vertex_map = {}   # (position, uv, normal) index triple -> output vertex
 
-    def resolve(token, count):
+    def resolve(token, count):   # 1-based, negative = relative to the end
         if token == "":
             return None
         i = int(token)
@@ -52,12 +53,13 @@ def load_obj(path):
 
 
 def _compute_normals(verts, idx):
+    """Smooth vertex normals: area-weighted sum of adjacent face normals."""
     tri = idx.reshape(-1, 3)
     p0, p1, p2 = verts[tri[:, 0], :3], verts[tri[:, 1], :3], verts[tri[:, 2], :3]
     face_n = np.cross(p1 - p0, p2 - p0)
     acc = np.zeros((len(verts), 3), dtype=np.float32)
     for k in range(3):
-        np.add.at(acc, tri[:, k], face_n)  
+        np.add.at(acc, tri[:, k], face_n)
     length = np.linalg.norm(acc, axis=1, keepdims=True)
     length[length < 1e-8] = 1.0
     verts[:, 3:6] = acc / length

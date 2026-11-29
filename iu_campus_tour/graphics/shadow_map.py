@@ -12,6 +12,8 @@ from OpenGL.GL import (
 
 
 class ShadowMap:
+    """Depth-only framebuffer rendered from the sun; outside the map counts as lit."""
+
     def __init__(self, size):
         self.size = size
 
@@ -36,10 +38,10 @@ class ShadowMap:
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
 
     def begin(self):
-        glViewport(0, 0, self.size, self.size)  
+        glViewport(0, 0, self.size, self.size)
         glBindFramebuffer(GL_FRAMEBUFFER, self.fbo)
         glClear(GL_DEPTH_BUFFER_BIT)
-        glCullFace(GL_FRONT)
+        glCullFace(GL_FRONT)   # back faces only: reduces shadow acne
 
     def end(self, width, height):
         glCullFace(GL_BACK)

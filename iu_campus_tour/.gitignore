@@ -19,6 +19,6 @@ dist/
 .DS_Store
 Thumbs.db
 
-__pycache__/
-*.pyc
-.venv/
+# Packaged builds 
+*.zip
+iu_campus_tour_error.log

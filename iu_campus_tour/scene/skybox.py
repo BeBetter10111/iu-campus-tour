@@ -17,10 +17,10 @@ class Skybox:
 
     def draw(self, view, projection, sun_dir, sun_color):
         view_rot = view.copy()
-        view_rot[:3, 3] = 0.0
+        view_rot[:3, 3] = 0.0       # rotation only: the sky stays centred on the camera
 
-        glDepthFunc(GL_LEQUAL)      
-        glDisable(GL_CULL_FACE)     
+        glDepthFunc(GL_LEQUAL)      # the sky is drawn at the far plane, behind everything
+        glDisable(GL_CULL_FACE)     # the cube is seen from inside
         self.shader.use()
         self.shader.set_mat4("uView", view_rot)
         self.shader.set_mat4("uProjection", projection)
