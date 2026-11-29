@@ -13,7 +13,7 @@ def _texture(filename, color_a, color_b):
     path = config.TEXTURE_DIR / filename
     if path.exists():
         return Texture.from_file(path)
-    print(f"[Texture] Không thấy {filename} -> dùng texture caro tạm")
+    print(f"[Texture] Could not find {filename} -> using a temporary checker texture")
     return Texture.checker(color_a=color_a, color_b=color_b)
 
 
@@ -42,14 +42,14 @@ def build_campus(strict=False):
         except Exception:
             if strict:
                 raise
-            print("[Campus] Lỗi khi nạp dữ liệu OSM -> dùng cảnh thử nghiệm:")
+            print("[Campus] Error loading OSM data -> using test scene:")
             traceback.print_exc()
-            warning = "CẢNH BÁO: lỗi nạp dữ liệu OSM, đang dùng cảnh thử nghiệm"
+            warning = "WARNING: OSM data error; using test scene"
     else:
         if strict:
             raise FileNotFoundError(data_path)
-        print(f"[Campus] Chưa có {data_path.name} (chạy tools/fetch_osm.py) -> dùng cảnh thử nghiệm")
-        warning = f"CẢNH BÁO: thiếu {data_path.name}, đang dùng cảnh thử nghiệm"
+        print(f"[Campus] Missing {data_path.name} (run tools/fetch_osm.py) -> using test scene")
+        warning = f"WARNING: missing {data_path.name}; using test scene"
     scene = build_test_campus()
     scene.warnings = [warning]
     return scene

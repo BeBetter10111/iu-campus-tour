@@ -25,8 +25,8 @@ DODGE_SPEED = 2.2                 # m/s sideways while stepping out of the way
 TREE_CLEARANCE = {"tree": 1.2, "small": 1.0, "palm": 1.0, "shrub": 1.1}
 WALL_CLEARANCE = 0.5
 
-DEFAULTS = {"enabled": True, "cars":45, "pedestrians": 100, "parked_cars": 24,
-            "car_speed": 5.5, "ped_speed": 1.3, "seed": 2024}
+DEFAULTS = {"enabled": True, "cars":30, "pedestrians": 100, "parked_cars": 30,
+            "car_speed": 6.0, "ped_speed": 1.3, "seed":2000}
 
 # palette
 PALETTE = [  # (r, g, b) 0-255, index = position
@@ -554,5 +554,5 @@ def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
         scene.add_dynamic(a.obj)
     scene.traffic = traffic
     n_c = sum(a.kind == "car" for a in traffic.agents)
-    print(f"[Traffic] {n_c} xe chạy, {len(traffic.agents) - n_c} người đi bộ, {n_parked} xe đỗ")
+    print(f"[Traffic] {n_c} cars, {len(traffic.agents) - n_c} pedestrians, {n_parked} parked cars")
     return traffic

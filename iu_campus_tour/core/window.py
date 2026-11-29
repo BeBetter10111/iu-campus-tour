@@ -16,19 +16,32 @@ class Window:
         pygame.display.gl_set_attribute(
             pygame.GL_CONTEXT_PROFILE_MASK, pygame.GL_CONTEXT_PROFILE_CORE
         )
-        pygame.display.gl_set_attribute(pygame.GL_DEPTH_SIZE, 24)
+        pygame.display.gl_set_attribute(pygame.GL_DEPTH_SIZE, 24)  
 
         if config.MSAA_SAMPLES > 0:
             pygame.display.gl_set_attribute(pygame.GL_MULTISAMPLEBUFFERS, 1)
             pygame.display.gl_set_attribute(pygame.GL_MULTISAMPLESAMPLES, config.MSAA_SAMPLES)
 
         flags = pygame.OPENGL | pygame.DOUBLEBUF | pygame.RESIZABLE
-        pygame.display.set_mode(
-            (width, height), flags, vsync=1 if config.VSYNC else 0
-        )
+        # Weaker GPUs / remote desktops may lack MSAA or vsync: degrade step by step.
+        vsync = 1 if config.VSYNC else 0
+        attempts = [("", vsync, True), ("MSAA", vsync, False), ("MSAA + vsync", 0, False)]
+        for label, vs, msaa in attempts:
+            if not msaa:
+                pygame.display.gl_set_attribute(pygame.GL_MULTISAMPLEBUFFERS, 0)
+                pygame.display.gl_set_attribute(pygame.GL_MULTISAMPLESAMPLES, 0)
+            try:
+                pygame.display.set_mode((width, height), flags, vsync=vs)
+                break
+            except pygame.error as exc:
+                if (label, vs, msaa) == attempts[-1]:
+                    raise
+                print(f"[Window] Could not create window ({exc}) -> retrying without "
+                      f"{attempts[attempts.index((label, vs, msaa)) + 1][0]}")
         pygame.display.set_caption(config.WINDOW_TITLE)
 
         self.width, self.height = width, height
+        self.minimized = False
         glViewport(0, 0, width, height)
         self._print_gl_info()
 
@@ -37,6 +50,11 @@ class Window:
         return self.width / max(self.height, 1)
 
     def resize(self, width, height):
+        # A minimised window reports 0x0: keep the last valid size and skip rendering.
+        if width <= 0 or height <= 0:
+            self.minimized = True
+            return
+        self.minimized = False
         self.width, self.height = width, height
         glViewport(0, 0, width, height)
 

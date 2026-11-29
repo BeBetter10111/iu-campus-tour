@@ -96,7 +96,7 @@ def facade_texture(kind="plain"):
         path = config.TEXTURE_DIR / f"facade_{kind}{ext}"
         if path.exists():
             img = Image.open(path).convert("RGB")
-            print(f"[Facade] {kind}: dùng ảnh thật {path.name}")
+            print(f"[Facade] {kind}: using real image {path.name}")
             break
     if img is None:
         img = _make(kind)
@@ -224,7 +224,7 @@ def ground_texture(kind):
         if path.exists():
             img = Image.open(path).convert("RGBA").transpose(Image.Transpose.FLIP_TOP_BOTTOM)
             arr = np.asarray(img)
-            print(f"[Ground] {kind}: dùng ảnh thật {path.name}")
+            print(f"[Ground] {kind}: using real image {path.name}")
             break
     if arr is None:
         arr = _GROUND[kind]()

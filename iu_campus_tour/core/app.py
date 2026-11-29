@@ -1,6 +1,5 @@
 from enum import Enum
 
-import numpy as np
 import pygame
 from OpenGL.GL import (
     glClearColor, glClear, glEnable,
@@ -11,6 +10,7 @@ import config
 from core.window import Window
 from core.timer import Timer
 from core.ui import Overlay
+from core.hud import CachedText, MenuUI, Toast, compass_text, stop_status
 from graphics.shader import Shader
 from graphics.shadow_map import ShadowMap
 from scene.camera import FirstPersonCamera
@@ -29,10 +29,12 @@ class Mode(Enum):
 
 
 class App:
+    DEBUG_NAMES = ("normal", "shadow factor", "normals")
     SPAWN_POS = (0.0, config.EYE_HEIGHT, 15.0)
     SPAWN_YAW = -90.0
 
     def __init__(self, strict=False):
+        self.strict = strict
         self.window = Window()
         self.timer = Timer()
         self.running = True
@@ -47,43 +49,39 @@ class App:
         self.shadow_map = ShadowMap(config.SHADOW_MAP_SIZE)
         self.light = DirectionalLight()
 
-        self.scene = build_campus(strict=strict)
+        self.scene = build_campus(strict=self.strict)
         self.SPAWN_POS = getattr(self.scene, "spawn_pos", self.SPAWN_POS)
         self.SPAWN_YAW = getattr(self.scene, "spawn_yaw", self.SPAWN_YAW)
+        height_at = getattr(self.scene, "height_at", None)
+        self._ground_at = (lambda x, z: height_at(float(x), float(z)) if height_at else 0.0)
+        self.jump_velocity = 0.0
         self.skybox = Skybox()
         self.camera = FirstPersonCamera(position=self.SPAWN_POS, yaw=self.SPAWN_YAW)
         self.collision = CollisionWorld(self.scene.objects)
         self.collision.dynamic_source = getattr(self.scene, "traffic", None)
-        self.jump_velocity = 0.0
 
         tour_points = getattr(self.scene, "tour_waypoints", None) or config.TOUR_WAYPOINTS
         self.tour = TourController(CatmullRomPath(tour_points, closed=True))
 
         self.overlay = Overlay()
-        self.menu_tex = self.overlay.make_text_texture([
-            "IU CAMPUS VIRTUAL TOUR",
-            "",
-            "[1]  Tự do khám phá",
-            "[2]  Tham quan tự động",
-            "[ESC]  Thoát",
-        ], font_size=30, min_size=(560, 300))
-        self.hud_tex = None
-        self._hud_key = None
-        self.free_hint_tex = self.overlay.make_text_texture([
-            "WASD đi   Shift chạy   Chuột nhìn   TAB nhả chuột",
-            "M menu   B Phong/Blinn   N bóng   F2 debug",
-            "SPACE nhảy   G bay/đi bộ   (khi bay: E/Space lên, Q/Ctrl xuống)",
-        ], title=False, font_size=20, pad=14)
-        self.fly_tex = self.overlay.make_text_texture([
-            "CHẾ ĐỘ BAY   G để hạ cánh   E/Space lên   Q/Ctrl xuống",
-        ], title=False, font_size=20, pad=14)
-        self.notice_tex, self.notice_until = None, 0.0
-        self._frame = 0
+        self.menu = MenuUI(self.overlay)
+        self.toast = Toast(self.overlay)
+        self._texts = {k: CachedText(self.overlay)
+                       for k in ("help", "hint", "released", "compass", "tour", "info")}
+        tour_info = getattr(self.scene, "tour_info", None) or {}
+        self.tour_stops = tour_info.get("stops") or []
 
         self.use_blinn = False
         self.shadows_on = True
         self.debug_mode = 0
         self._shadow_dirty = True
+
+        self.help_visible = True
+        self.help_timer = 0.0
+        self.show_info = False
+        self._info_lines = []
+        self._info_acc = 0.0
+        self._last_active_mode = None   # mode we left to open the menu
 
         self.mode = Mode.MENU
         self.mouse_captured = False
@@ -93,18 +91,18 @@ class App:
         """Update application state and input capture consistently."""
         old_mode = self.mode
         self.mode = new_mode
-        if new_mode != Mode.FREE:
-            self.jump_velocity = 0.0
-        if new_mode != Mode.FREE or old_mode == Mode.MENU:
-            self.camera.fly_mode = False
 
         if new_mode == Mode.MENU:
+            if old_mode != Mode.MENU:
+                self._last_active_mode = old_mode
             self._set_mouse_capture(False)
 
         elif new_mode == Mode.FREE:
             self._set_mouse_capture(True)
-            if old_mode == Mode.MENU:
+            resume = old_mode == Mode.MENU and self._last_active_mode == Mode.FREE
+            if old_mode == Mode.MENU and not resume:
                 self._respawn()
+                self.help_visible, self.help_timer = True, 0.0
             else:
                 self.camera.position[1] = config.EYE_HEIGHT
                 if self.collision.collides(self.camera.position):
@@ -114,41 +112,7 @@ class App:
             self._set_mouse_capture(True)
             self.tour.start(self.camera)
 
-    def _ground_at(self, x, z):
-        height_at = getattr(self.scene, "height_at", None)
-        return height_at(float(x), float(z)) if height_at else 0.0
-
-    def _notify(self, text, seconds=2.5):
-        if self.notice_tex is not None:
-            self.notice_tex.delete()
-        self.notice_tex = self.overlay.make_text_texture([text], title=False, font_size=22, pad=14)
-        self.notice_until = self.timer.total + seconds
-
-    def _toggle_fly(self):
-        cam = self.camera
-        if not cam.fly_mode:
-            self.jump_velocity = 0.0
-            cam.fly_mode = True
-            return
-        # Landing: only if the whole column down to the ground is free (not on a roof / inside a wall).
-        x, z = float(cam.position[0]), float(cam.position[2])
-        target = self._ground_at(x, z) + config.EYE_HEIGHT
-        y = float(cam.position[1])
-        ok = True
-        while True:
-            if self.collision.collides(np.array([x, y, z], dtype=np.float32)):
-                ok = False
-                break
-            if y <= target + 1e-3:
-                break
-            y = max(target, y - 0.25)
-        if ok:
-            cam.fly_mode = False
-        else:
-            self._notify("Không thể hạ cánh ở đây (có vật cản) - bay sang chỗ khác")
-
     def _respawn(self):
-        self.jump_velocity = 0.0
         self.camera.position[:] = self.SPAWN_POS
         self.camera.yaw, self.camera.pitch = self.SPAWN_YAW, 0.0
         self.camera._update_vectors()
@@ -163,6 +127,9 @@ class App:
         while self.running:
             dt = self.timer.tick()
             self._handle_events()
+            if self.window.minimized:
+                pygame.time.wait(30)
+                continue
             self._update(dt)
             self._render()
             self.window.swap()
@@ -177,17 +144,48 @@ class App:
                 self.running = False
             elif e.type == pygame.VIDEORESIZE:
                 self.window.resize(e.w, e.h)
+            elif e.type == getattr(pygame, "WINDOWMINIMIZED", -1):
+                self.window.minimized = True
+            elif e.type == getattr(pygame, "WINDOWRESTORED", -1):
+                self.window.minimized = False
             elif e.type == pygame.KEYDOWN:
                 self._on_key_down(e.key)
+            elif e.type == pygame.MOUSEMOTION and self.mode == Mode.MENU:
+                self.menu.hover(*e.pos)
+            elif e.type == pygame.MOUSEBUTTONDOWN and e.button == 1:
+                self._on_click(e.pos)
+
+    def _on_click(self, pos):
+        if self.mode == Mode.MENU:
+            index = self.menu.hit(*pos)
+            if index is not None:
+                self.menu.selected = index
+                self._activate(self.menu.selected_id())
+        elif self.mode == Mode.FREE and not self.mouse_captured:
+            self._set_mouse_capture(True)
+
+    def _activate(self, item_id):
+        if item_id == "free":
+            self.set_mode(Mode.FREE)
+        elif item_id == "tour":
+            self.set_mode(Mode.TOUR)
+        elif item_id == "quit":
+            self.running = False
 
     def _on_key_down(self, key):
         if self.mode == Mode.MENU:
             if key in (pygame.K_1, pygame.K_KP1):
-                self.set_mode(Mode.FREE)
+                self._activate("free")
             elif key in (pygame.K_2, pygame.K_KP2):
-                self.set_mode(Mode.TOUR)
+                self._activate("tour")
             elif key == pygame.K_ESCAPE:
-                self.running = False
+                self._activate("quit")
+            elif key == pygame.K_UP:
+                self.menu.move(-1)
+            elif key == pygame.K_DOWN:
+                self.menu.move(1)
+            elif key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                self._activate(self.menu.selected_id())
             return
 
         if key in (pygame.K_ESCAPE, pygame.K_m):
@@ -197,34 +195,48 @@ class App:
         if self.mode == Mode.TOUR:
             if key == pygame.K_SPACE:
                 self.tour.paused = not self.tour.paused
+                self.toast.show("Tour paused" if self.tour.paused else "Tour resumed")
             elif key in (pygame.K_EQUALS, pygame.K_PLUS, pygame.K_KP_PLUS):
                 self.tour.speed = min(self.tour.speed + 0.5, 12.0)
+                self.toast.show(f"Speed: {self.tour.speed:.1f} m/s")
             elif key in (pygame.K_MINUS, pygame.K_KP_MINUS):
                 self.tour.speed = max(self.tour.speed - 0.5, 0.5)
+                self.toast.show(f"Speed: {self.tour.speed:.1f} m/s")
 
         elif self.mode == Mode.FREE:
+            if key == pygame.K_SPACE and not getattr(self.camera, "fly_mode", False):
+                ground = self._ground_at(self.camera.position[0], self.camera.position[2])
+                grounded_y = ground + config.EYE_HEIGHT
+                if getattr(self, "jump_velocity", 0.0) == 0.0 and self.camera.position[1] <= grounded_y + 0.05:
+                    self.jump_velocity = config.JUMP_SPEED
             if key == pygame.K_TAB:
                 self._set_mouse_capture(not self.mouse_captured)
+                self.toast.show("Mouse: camera control" if self.mouse_captured
+                                else "Mouse released (TAB or click to resume)")
             elif key == pygame.K_g:
-                self._toggle_fly()
-            elif key == pygame.K_SPACE and not self.camera.fly_mode:
-                target = self._ground_at(self.camera.position[0], self.camera.position[2]) + config.EYE_HEIGHT
-                if self.jump_velocity == 0.0 and self.camera.position[1] <= target + 0.08:
-                    self.jump_velocity = config.JUMP_SPEED
+                self.camera.fly_mode = not self.camera.fly_mode
+                self.toast.show("Fly mode: ON (Q/E for up/down)" if self.camera.fly_mode
+                                else "Fly mode: OFF")
+            elif key == pygame.K_r:
+                self._respawn()
+                self.toast.show("Returned to spawn point")
+            elif key == pygame.K_h:
+                self.help_visible, self.help_timer = not self.help_visible, 0.0
 
         if key == pygame.K_b:
             self.use_blinn = not self.use_blinn
-            print("Specular:", "Blinn-Phong" if self.use_blinn else "Phong")
+            self.toast.show("Specular: Blinn-Phong" if self.use_blinn else "Specular: Phong")
         elif key == pygame.K_n:
             self.shadows_on = not self.shadows_on
-            print("Shadows:", "ON" if self.shadows_on else "OFF")
+            self.toast.show("Shadows: ON" if self.shadows_on else "Shadows: OFF")
         elif key == pygame.K_F2:
             self.debug_mode = (self.debug_mode + 1) % 3
-            print("Debug mode:", ("normal", "shadow factor", "normals")[self.debug_mode])
-
+            self.toast.show(f"Debug mode: {self.DEBUG_NAMES[self.debug_mode]}")
+        elif key == pygame.K_F3:
+            self.show_info = not self.show_info
+            self._info_lines = []
     def _update(self, dt):
         keys = pygame.key.get_pressed()
-        self.light.advance(dt)
 
         if self.mode == Mode.FREE:
             if self.mouse_captured:
@@ -233,38 +245,54 @@ class App:
             delta = self.camera.get_move_delta(keys, dt)
             self.camera.position = self.collision.move(self.camera.position, delta)
             if self.camera.fly_mode:
-                ground = self._ground_at(self.camera.position[0], self.camera.position[2])
-                self.camera.position[1] = min(max(self.camera.position[1], ground + config.FLY_MIN_CLEARANCE),
-                                              config.FLY_MAX_HEIGHT)
+                self.camera.position[1] = max(self.camera.position[1], 0.3)
             else:
+                # Keep the camera at eye height above the current walking surface.
                 ground = self._ground_at(self.camera.position[0], self.camera.position[2])
-                target = ground + config.EYE_HEIGHT
-                if self.jump_velocity != 0.0 or self.camera.position[1] > target + 0.01:
+                ground_y = ground + config.EYE_HEIGHT
+                if getattr(self, "jump_velocity", 0.0) != 0.0:
                     self.jump_velocity -= config.GRAVITY * dt
-                    old_y = float(self.camera.position[1])
-                    delta_y = self.jump_velocity * dt
-                    self.camera.position = self.collision.move(
-                        self.camera.position, np.array([0.0, delta_y, 0.0], dtype=np.float32))
-                    if delta_y > 0.0 and self.camera.position[1] < old_y + delta_y - 1e-4:
-                        self.jump_velocity = 0.0
-                    if self.camera.position[1] <= target:
-                        self.camera.position[1] = target
+                    self.camera.position[1] += self.jump_velocity * dt
+                    if self.camera.position[1] <= ground_y:
+                        self.camera.position[1] = ground_y
                         self.jump_velocity = 0.0
                 else:
-                    self.camera.position[1] += (target - self.camera.position[1]) * min(1.0, 14.0 * dt)
+                    self.camera.position[1] += (ground_y - self.camera.position[1]) * min(1.0, 14.0 * dt)
 
         elif self.mode == Mode.TOUR:
             pygame.mouse.get_rel()
             self.tour.update(self.camera, dt)
 
-        if self.mode != Mode.MENU and getattr(self.scene, "traffic", None) is not None:
-            self.scene.update_dynamic(dt, (float(self.camera.position[0]), float(self.camera.position[2]))
-                                      if self.mode == Mode.FREE else None)
-            self._frame += 1
-            if self._frame % 2 == 0:          # moving shadows: refresh the shadow map at half rate
-                self._shadow_dirty = True
-
+        self.scene.update_dynamic(
+            dt,
+            (float(self.camera.position[0]), float(self.camera.position[2]))
+        )
+        self.light.advance(dt)
         self._shadow_dirty |= self.light.update(self.camera.position)
+
+        self.toast.update(dt)
+        if self.mode == Mode.FREE and self.help_visible:
+            self.help_timer += dt
+            if self.help_timer >= config.HELP_AUTOHIDE_SECONDS:
+                self.help_visible = False
+        if self.show_info and self.mode != Mode.MENU:
+            self._info_acc += dt
+            if self._info_acc >= config.INFO_REFRESH_SECONDS or not self._info_lines:
+                self._info_acc = 0.0
+                self._info_lines = self._build_info()
+
+    def _build_info(self):
+        x, y, z = (float(v) for v in self.camera.position)
+        name, bearing = compass_text(self.camera.front)
+        return [
+            f"FPS: {self.timer.fps:.0f}    Mode: {self.mode.name}",
+            f"Position: x={x:.1f}  y={y:.1f}  z={z:.1f}",
+            f"Heading: {name} ({bearing:.0f}°)",
+            f"Specular: {'Blinn-Phong' if self.use_blinn else 'Phong'}    "
+            f"Shadows: {'ON' if self.shadows_on else 'OFF'}",
+            f"Time: {self.light.time_label}",
+            f"Debug: {self.DEBUG_NAMES[self.debug_mode]}",
+        ]
 
     def _render_shadow_pass(self):
         self.shadow_map.begin()
@@ -307,27 +335,71 @@ class App:
 
     def _render_ui(self):
         w, h = self.window.width, self.window.height
+        if w <= 0 or h <= 0:
+            return
+        ov, texts = self.overlay, self._texts
 
         if self.mode == Mode.MENU:
-            self.overlay.draw_at(self.menu_tex, w, h, anchor="center")
+            resumable = self._last_active_mode == Mode.FREE
+            self.menu.set_items([
+                ("free", "[1]  Resume exploration" if resumable else "[1]  Free exploration"),
+                ("tour", "[2]  Automatic tour"),
+                ("quit", "[ESC]  Quit"),
+            ])
+            self.menu.draw(w, h)
+            return
 
-        elif self.mode == Mode.FREE:
-            self.overlay.draw_at(self.free_hint_tex, w, h, anchor="bottomleft")
-            if self.camera.fly_mode:
-                self.overlay.draw_at(self.fly_tex, w, h, anchor="topleft")
-            if self.notice_tex is not None and self.timer.total < self.notice_until:
-                self.overlay.draw_at(self.notice_tex, w, h, anchor="center")
+        name, _ = compass_text(self.camera.front)
+        ov.draw_at(texts["compass"].get([f"Heading: {name}"], title=False, font_size=18, pad=10,
+                                        align="center", min_size=(150, 0)),
+                   w, h, anchor="topright")
+
+        if self.mode == Mode.FREE:
+            if self.mouse_captured and config.SHOW_CROSSHAIR:
+                cx, cy = w / 2, h / 2
+                dark, light = (0, 0, 0, 0.6), (1, 1, 1, 0.9)
+                ov.fill_rect(cx - 7, cy - 2, 14, 4, dark, w, h)
+                ov.fill_rect(cx - 2, cy - 7, 4, 14, dark, w, h)
+                ov.fill_rect(cx - 6, cy - 1, 12, 2, light, w, h)
+                ov.fill_rect(cx - 1, cy - 6, 2, 12, light, w, h)
+            if self.help_visible:
+                tex = texts["help"].get([
+                    "Controls",
+                    "W A S D: move    Shift: run    Mouse: look",
+                    "G: fly (Q/E for up/down)    R: return to spawn",
+                    "TAB: release/capture mouse    M: menu    H: hide help",
+                    "Advanced: B Phong/Blinn   N shadows   F2 debug   F3 info",
+                ], font_size=18, pad=14)
+            else:
+                tex = texts["hint"].get(["H: help    M: menu"], title=False,
+                                        font_size=16, pad=10, bg=(0, 0, 0, 110))
+            ov.draw_at(tex, w, h, anchor="bottomleft")
+            if not self.mouse_captured:
+                ov.draw_at(texts["released"].get(
+                    ["Mouse released", "Click or press TAB to continue looking around"],
+                    font_size=20, pad=16, align="center", bg=(0, 0, 0, 170)),
+                    w, h, anchor="bottomcenter", margin=60)
+            if self.show_info and self._info_lines:
+                ov.draw_at(texts["info"].get(self._info_lines, title=False, font_size=16, pad=12),
+                           w, h, anchor="topleft")
 
         elif self.mode == Mode.TOUR:
-            key = (int(self.tour.progress() * 100), self.tour.paused, round(self.tour.speed, 1))
-            if key != self._hud_key:
-                self._hud_key = key
-                if self.hud_tex is not None:
-                    self.hud_tex.delete()
-                percent, paused, speed = key
-                state = "TẠM DỪNG" if paused else "ĐANG CHẠY"
-                self.hud_tex = self.overlay.make_text_texture([
-                    f"Tham quan: {percent}%  ({state})  {speed:.1f} m/s",
-                    "SPACE tạm dừng   +/- tốc độ   M menu",
-                ], title=False, font_size=20, pad=14)
-            self.overlay.draw_at(self.hud_tex, w, h, anchor="topleft")
+            progress = self.tour.progress()
+            state = "PAUSED" if self.tour.paused else "RUNNING"
+            lines = [f"Tour: {int(progress * 100)}%  ({state})  {self.tour.speed:.1f} m/s"]
+            status = stop_status(self.tour_stops, progress)
+            if status:
+                lines += [f"Now at: {status[0]}", f"Next: {status[1]}"]
+            lines.append("SPACE pause   +/- speed   M menu")
+            x, y, tw, th = ov.draw_at(texts["tour"].get(lines, title=False, font_size=20, pad=14),
+                                      w, h, anchor="topleft")
+            by = y + th + 6
+            ov.fill_rect(x, by, tw, 8, (0, 0, 0, 0.55), w, h)
+            ov.fill_rect(x, by, tw * progress, 8, (0.3, 0.75, 1.0, 0.95), w, h)
+            for _, frac in self.tour_stops:
+                ov.fill_rect(x + tw * frac - 1, by - 2, 2, 12, (1, 1, 1, 0.8), w, h)
+            if self.show_info and self._info_lines:
+                ov.draw_at(texts["info"].get(self._info_lines, title=False, font_size=16, pad=12),
+                           w, h, anchor="bottomleft")
+
+        self.toast.draw(ov, w, h)

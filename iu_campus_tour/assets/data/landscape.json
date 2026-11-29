@@ -299,7 +299,7 @@
   },
   "sign_destinations": [
     {
-      "vi": "TÒA NHÀ A1",
+      "vi": "A1 BUILDING",
       "en": "A1 Building",
       "at": [
         -53.8,
@@ -307,7 +307,7 @@
       ]
     },
     {
-      "vi": "TÒA NHÀ A2",
+      "vi": "A2 BUILDING",
       "en": "A2 Building",
       "at": [
         -57.2,
@@ -315,7 +315,7 @@
       ]
     },
     {
-      "vi": "BÃI XE Ô-TÔ",
+      "vi": "CAR PARK",
       "en": "Car Park",
       "at": [
         52.3,
@@ -323,7 +323,7 @@
       ]
     },
     {
-      "vi": "BÃI XE MÁY",
+      "vi": "MOTORBIKE PARK",
       "en": "Motorbike Park",
       "at": [
         -147.2,
@@ -331,7 +331,7 @@
       ]
     },
     {
-      "vi": "CĂN TIN",
+      "vi": "CANTEEN",
       "en": "Canteen",
       "at": [
         -141.7,

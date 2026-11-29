@@ -39,6 +39,6 @@ def test_sign_faces_outward_and_front_uv():
 
 
 def test_sign_image_size_and_content():
-    img = sign_image("DIRECTORY", [("TÒA NHÀ A1", "A1 Building", 0), ("CĂN TIN", "Canteen", 270)])
+    img = sign_image("DIRECTORY", [("A1 Building", 0), ("Canteen", 270)])
     assert img.shape == (TEX_H, TEX_W, 4)
     assert img[..., :3].max() == 255 and img[..., 3].min() == 255

@@ -11,6 +11,7 @@ import config
 from scene import traffic as T
 from scene.collision import CollisionWorld
 from scene.geometry2d import rings_to_edges, point_in_edges
+from scene.scene import Scene
 
 SQUARE = rings_to_edges([[(20, -5), (30, -5), (30, 5), (20, 5)]])
 ROADS = [{"kind": "service", "points": [[0, 0], [40, 0], [80, 0]]},
@@ -60,6 +61,17 @@ def test_pedestrians_use_paths_and_move():
     for _ in range(200):
         ts.update(0.05)
     assert any(math.hypot(a.x - x, a.z - z) > 1.0 for a, (x, z) in zip(ts.agents, start))
+
+
+def test_scene_updates_moving_agents():
+    scene = Scene()
+    ts = T.build_traffic(ROADS, [SQUARE], {"cars": 1, "pedestrians": 1}, seed=3)
+    scene.traffic = ts
+    start = [(a.x, a.z) for a in ts.agents]
+
+    scene.update_dynamic(0.05, (0.0, 0.0))
+
+    assert any(math.hypot(a.x - x, a.z - z) > 0.0 for a, (x, z) in zip(ts.agents, start))
 
 
 def test_player_blocked_by_agent_and_can_walk_away():

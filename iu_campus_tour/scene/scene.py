@@ -63,7 +63,8 @@ class Scene:
             return
         self.traffic.update(dt, player_xz)
         for a in self.traffic.agents:
-            a.obj.set_pose(*a.pose())
+            if hasattr(a, "obj"):
+                a.obj.set_pose(*a.pose())
 
     def add(self, obj):
         self.objects.append(obj)

@@ -19,15 +19,15 @@ def parse_args():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", help="OpenStreetMap link with #map=zoom/lat/lon")
     ap.add_argument("--center", nargs=2, type=float, metavar=("LAT", "LON"))
-    ap.add_argument("--radius", type=float, default=350.0, help="bán kính quanh tâm (m), mặc định 350")
+    ap.add_argument("--radius", type=float, default=350.0, help="radius around the centre (m), default 350")
     ap.add_argument("--bbox", nargs=4, type=float, metavar=("S", "W", "N", "E"))
-    ap.add_argument("--raw", action="store_true", help="lưu thêm campus_osm_raw.json (dữ liệu gốc Overpass)")
+    ap.add_argument("--raw", action="store_true", help="also save campus_osm_raw.json (raw Overpass data)")
     return ap.parse_args()
 def center_from_url(url):
     m = re.search(r"#map=\d+/(-?\d+\.?\d*)/(-?\d+\.?\d*)", url) or \
         re.search(r"mlat=(-?\d+\.?\d*).*?mlon=(-?\d+\.?\d*)", url)
     if not m:
-        sys.exit("Không đọc được tọa độ từ link. Link phải có dạng ...#map=18/10.87/106.80")
+        sys.exit("Could not read coordinates from the link. It must look like ...#map=18/10.87/106.80")
     return float(m.group(1)), float(m.group(2))
 def get_bbox(args):
     if args.bbox:
@@ -37,7 +37,7 @@ def get_bbox(args):
     elif args.center:
         lat, lon = args.center
     else:
-        sys.exit("Cần một trong: --url, --center hoặc --bbox (xem --help)")
+        sys.exit("Provide one of: --url, --center, or --bbox (see --help)")
     dlat = args.radius / M_PER_DEG_LAT
     dlon = args.radius / (M_PER_DEG_LON_EQ * math.cos(math.radians(lat)))
     return (lat - dlat, lon - dlon, lat + dlat, lon + dlon)
@@ -59,15 +59,15 @@ def fetch(query):
     for url in ENDPOINTS:
         for attempt in range(2):
             try:
-                print(f"Đang tải từ {url} ...")
+                print(f"Downloading from {url} ...")
                 req = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT})
                 with urllib.request.urlopen(req, timeout=120) as r:
                     return json.loads(r.read().decode("utf-8"))
             except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as e:
                 last = e
-                print(f"  lỗi: {e}; thử lại...")
+                print(f"  error: {e}; retrying...")
                 time.sleep(3)
-    sys.exit(f"Không tải được dữ liệu Overpass ({last}). Kiểm tra mạng rồi chạy lại.")
+    sys.exit(f"Could not download Overpass data ({last}). Check the network and try again.")
 def assemble_rings(segments):
     """Join separate ways into closed multipolygon rings."""
     segs = [list(s) for s in segments if len(s) > 1]
@@ -169,7 +169,7 @@ def main():
     args = parse_args()
     bbox = get_bbox(args)
     lat0, lon0 = (bbox[0] + bbox[2]) / 2, (bbox[1] + bbox[3]) / 2
-    print(f"Khung tải: S={bbox[0]:.5f} W={bbox[1]:.5f} N={bbox[2]:.5f} E={bbox[3]:.5f}")
+    print(f"Download bounds: S={bbox[0]:.5f} W={bbox[1]:.5f} N={bbox[2]:.5f} E={bbox[3]:.5f}")
     osm = fetch(build_query(bbox))
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     if args.raw:
@@ -181,11 +181,11 @@ def main():
                       "note": "x=Dong, z=Nam (Bac=-Z); goc (0,0) = giua nhom toa nha"}
     path = OUT_DIR / "campus_osm.json"
     path.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
-    print(f"\nĐã lưu {path}")
-    print(f"  tòa nhà: {len(data['buildings'])}, đường: {len(data['roads'])}, bãi xe: {len(data['parking'])}, "
-          f"nước: {len(data['water'])}, cây: {len(data['trees'])}")
-    print("\nDanh sách tòa nhà (lớn -> nhỏ). Dùng cột 'tên' để điền building_overrides.json:")
-    print(f"  {'id':<22}{'tên':<34}{'loại':<12}{'tầng':>5}{'cao(m)':>8}{'m²':>8}{'đỉnh':>6}{'lỗ':>4}")
+    print(f"\nSaved {path}")
+    print(f"  buildings: {len(data['buildings'])}, roads: {len(data['roads'])}, parking: {len(data['parking'])}, "
+          f"water: {len(data['water'])}, trees: {len(data['trees'])}")
+    print("\nBuildings (largest -> smallest). Use the 'name' column to fill building_overrides.json:")
+    print(f"  {'id':<22}{'name':<34}{'type':<12}{'levels':>5}{'height(m)':>8}{'area':>8}{'edges':>6}{'holes':>4}")
     for b in sorted(data["buildings"], key=lambda b: -area(b["outer"])):
         print(f"  {b['id']:<22}{(b['name'] or '-')[:32]:<34}{b['kind']:<12}"
               f"{b['levels'] if b['levels'] is not None else '-':>5}"

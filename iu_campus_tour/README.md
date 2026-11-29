@@ -9,12 +9,6 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Options: `--size 1920x1080`, `--msaa 0|2|4|8`, `--no-vsync`, `--fps-cap 60`, `--strict` (reports errors instead of
-using fallback scenes when data is missing), and `--debug` (enables GL error checks and detailed logging).
-
-The OpenGL window automatically reduces MSAA or disables vsync if the display does not support them. Shadows are
-also disabled if the GPU cannot create a shadow map.
-
 ## Controls
 | Key | Function |
 |---|---|
@@ -26,12 +20,10 @@ also disabled if the GPU cannot create a shadow map.
 | B / N / F2 | Phong↔Blinn / shadows / debug |
 | M / ESC | Return to the menu / exit |
 
-The day/night cycle runs automatically; there is no manual sun control.
+The day/night cycle runs automatically.
 
 ## Testing
 ```bash
 python -m pytest
 ```
 
-A GPU is not required (xvfb and Mesa are sufficient for testing: `xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 python main.py`).
-Vietnamese font support is included at `assets/fonts/` (DejaVu Sans).

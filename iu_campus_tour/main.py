@@ -14,12 +14,12 @@ if hasattr(sys.stderr, "reconfigure"):
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description="IU Campus Virtual Tour")
     p.add_argument("--strict", action="store_true",
-                   help="loi neu thieu du lieu OSM thay vi dung canh thu nghiem")
-    p.add_argument("--debug", action="store_true", help="bat GL error checking va log chi tiet")
+                   help="fail if OSM data is missing instead of using the test scene")
+    p.add_argument("--debug", action="store_true", help="enable GL error checking and detailed logging")
     p.add_argument("--no-vsync", action="store_true")
-    p.add_argument("--msaa", type=int, choices=(0, 2, 4, 8), help="so mau MSAA")
-    p.add_argument("--fps-cap", type=int, help="gioi han FPS (0 = khong gioi han)")
-    p.add_argument("--size", metavar="WxH", help="kich thuoc cua so, vd 1920x1080")
+    p.add_argument("--msaa", type=int, choices=(0, 2, 4, 8), help="MSAA sample count")
+    p.add_argument("--fps-cap", type=int, help="FPS limit (0 = unlimited)")
+    p.add_argument("--size", metavar="WxH", help="window size, for example 1920x1080")
     return p.parse_args(argv)
 
 
@@ -47,8 +47,8 @@ def main(argv=None):
     except KeyboardInterrupt:
         pass
     except Exception:
-        logging.exception("Ung dung gap loi nghiem trong")
-        print("\nLoi: khong the chay ung dung. Xem chi tiet o tren (chay them --debug).", file=sys.stderr)
+        logging.exception("The application encountered a critical error")
+        print("\nError: the application could not start. See the details above (run with --debug).", file=sys.stderr)
         return 1
     return 0
 

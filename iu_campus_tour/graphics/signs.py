@@ -94,7 +94,7 @@ def _draw_arrow(draw, cx, cy, angle, length=58, width=6):
 
 
 def sign_image(title, rows):
-    """Paint the board. rows = [(vietnamese, english, arrow_angle_deg), ...]. Returns an RGBA array."""
+    """Paint the board. rows = [(english, arrow_angle_deg), ...]. Returns an RGBA array."""
     img = Image.new("RGBA", (TEX_W, TEX_H), MAROON)
     dr = ImageDraw.Draw(img)
     cx = TEX_W // 2
@@ -105,11 +105,10 @@ def sign_image(title, rows):
     dr.line([(0, 240), (TEX_W, 240)], fill=SOFT, width=3)
     top = 262
     row_h = min(150, (TEX_H - top - 30) // max(1, len(rows)))
-    f_vi, f_en = _font(FONTS_BOLD, 38), _font(FONTS_REG, 29)
-    for k, (vi, en, ang) in enumerate(rows):
+    f_en = _font(FONTS_BOLD, 38)
+    for k, (en, ang) in enumerate(rows):
         y = top + k * row_h
-        dr.text((38, y + row_h * 0.30), vi, font=f_vi, fill=WHITE, anchor="lm")
-        dr.text((38, y + row_h * 0.66), en, font=f_en, fill=SOFT, anchor="lm")
+        dr.text((38, y + row_h * 0.46), en, font=f_en, fill=WHITE, anchor="lm")
         _draw_arrow(dr, 440, y + row_h * 0.46, ang)
     return np.asarray(img.transpose(Image.Transpose.FLIP_TOP_BOTTOM))   # GL: row 0 = bottom
 
@@ -117,6 +116,6 @@ def sign_image(title, rows):
 def build_sign(spec, destinations):
     """spec: {"at": [x, z], "face_toward": [x, z], "title": optional}. Returns (mesh, image, box, ring)."""
     at, toward = spec["at"], spec["face_toward"]
-    rows = [(d["vi"], d["en"], arrow_angle(at, toward, d["at"])) for d in destinations]
+    rows = [(d["en"], arrow_angle(at, toward, d["at"])) for d in destinations]
     mesh, box, ring = sign_mesh(at, toward)
     return mesh, sign_image(spec.get("title", "DIRECTORY"), rows), box, ring
