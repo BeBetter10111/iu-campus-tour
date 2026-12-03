@@ -4,13 +4,13 @@ import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
 BOARD_W, BOARD_H, BOARD_D = 0.80, 1.70, 0.12
-TEX_W, TEX_H = 512, 1088                      # same aspect as the board (0.47)
+TEX_W, TEX_H = 512, 1088
 MAROON = (78, 30, 34, 255)
 WHITE = (255, 255, 255, 255)
 SOFT = (225, 215, 212, 255)
 FONTS_BOLD = ("arialbd.ttf", "LiberationSans-Bold.ttf", "DejaVuSans-Bold.ttf")
 FONTS_REG = ("arial.ttf", "LiberationSans-Regular.ttf", "DejaVuSans.ttf")
-SIDE_UV = (0.03, 0.5)                          # plain maroon strip of the texture
+SIDE_UV = (0.03, 0.5)
 
 
 def _font(names, size):
@@ -84,7 +84,7 @@ def sign_mesh(at, face_toward, w=BOARD_W, h=BOARD_H, d=BOARD_D):
 
 def _draw_arrow(draw, cx, cy, angle, length=58, width=6):
     a = math.radians(angle)
-    dx, dy = math.sin(a), -math.cos(a)                      # image y points down
+    dx, dy = math.sin(a), -math.cos(a)
     tip = (cx + dx * length / 2, cy + dy * length / 2)
     tail = (cx - dx * length / 2, cy - dy * length / 2)
     draw.line([tail, tip], fill=WHITE, width=width)
@@ -98,7 +98,7 @@ def sign_image(title, rows):
     img = Image.new("RGBA", (TEX_W, TEX_H), MAROON)
     dr = ImageDraw.Draw(img)
     cx = TEX_W // 2
-    dr.ellipse([cx - 40, 56, cx + 40, 136], fill=WHITE)                 # simple IU-style emblem
+    dr.ellipse([cx - 40, 56, cx + 40, 136], fill=WHITE)
     dr.ellipse([cx - 31, 65, cx + 31, 127], fill=(38, 92, 170, 255))
     dr.text((cx, 96), "U", font=_font(FONTS_BOLD, 46), fill=WHITE, anchor="mm")
     dr.text((cx, 190), title, font=_font(FONTS_BOLD, 58), fill=WHITE, anchor="mm")
@@ -110,7 +110,7 @@ def sign_image(title, rows):
         y = top + k * row_h
         dr.text((38, y + row_h * 0.46), en, font=f_en, fill=WHITE, anchor="lm")
         _draw_arrow(dr, 440, y + row_h * 0.46, ang)
-    return np.asarray(img.transpose(Image.Transpose.FLIP_TOP_BOTTOM))   # GL: row 0 = bottom
+    return np.asarray(img.transpose(Image.Transpose.FLIP_TOP_BOTTOM))
 
 
 def build_sign(spec, destinations):

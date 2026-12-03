@@ -20,7 +20,6 @@ def test_road_edits_remove_replace_add():
 
 
 def test_clip_drops_dead_end_stub_and_keeps_connected_part():
-    # road comes from a street at x=-30, runs under the building and sticks out 15 m on the far side
     street = {"id": "street", "kind": "tertiary", "points": [[-30, -50], [-30, 50]]}
     road = {"id": "r", "kind": "residential", "points": [[-30, 5], [5, 5], [25, 5]]}
     out, rep = clip_roads_to_buildings([street, road], [BOX])
@@ -48,7 +47,7 @@ def test_junction_patches_stop_markings_at_crossing():
         assert kinds == [False, True, False]
         plain_pts = [p for p, plain in pieces[k] if plain][0]
         span = np.hypot(*(plain_pts[-1] - plain_pts[0]))
-        assert 8.5 <= span <= 8.5 + 2 * (1.5 + 0.3) + 1.0   # other road width + padding
+        assert 8.5 <= span <= 8.5 + 2 * (1.5 + 0.3) + 1.0
 
 
 def test_continuation_and_parallel_carriageway_are_not_junctions():

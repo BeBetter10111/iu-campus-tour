@@ -1,5 +1,3 @@
-"""Build the campus scene from OpenStreetMap data plus hand-made overrides."""
-
 import math
 import traceback
 
@@ -10,13 +8,13 @@ from graphics.extrude import extrude_arrays, signed_area
 from graphics.fence import fence_for_polygon, gates_from_roads, oriented_box, perimeter_fence, PERIMETER_HEIGHT
 from graphics.furniture import place_benches, benches_mesh
 from graphics.mesh import Mesh, create_box
-from graphics.procedural_textures import (facade_texture, ground_texture as make_ground_texture, vegetation_textures,
+from graphics.procedural_textures import (facade_texture, window_layout, ground_texture as make_ground_texture, vegetation_textures,
                                           FLOOR_H, TILE_W, GRASS_TILE, ASPHALT_TILE, MARKED_TILE, PAVING_TILE,
                                           CONCRETE_TILE)
 from graphics.roads import polyline_strip, polygon_flat, merge_meshes, quad_flat
 from graphics.stairs import Stair, stairs_mesh
 from graphics.vegetation import build_plants
-from scene.data import load_json  # noqa: F401  (re-exported: scene.campus imports it from here)
+from scene.data import load_json
 from scene.geometry2d import rings_to_edges, circle_hits_rings, point_in_edges
 from scene.landscape import Constraints, generate_vegetation
 from scene.road_cleanup import apply_road_edits, clip_roads_to_buildings, split_at_junctions, find_crossings
@@ -24,11 +22,6 @@ from scene.scene import Scene, SceneObject
 from scene.traffic import roof_columns
 
 DATA_DIR = config.DATA_DIR
-# Ground layers, bottom -> top (y in metres). Layers are a few mm apart so they never z-fight:
-#   walkways (under roads, so a footway crossing a street is covered by the asphalt + a zebra crossing)
-#   < parking < marked streets < junction patches (plain asphalt) < plain service roads
-#   < zebra crossings < paved plazas / door paths.
-# kind: (texture, width m, y, texture tile m, texture spans full width)
 ROAD_STYLE = {
     "tertiary":      ("asphalt_marked", 8.5, 0.034, MARKED_TILE, True),
     "tertiary_link": ("asphalt_marked", 5.5, 0.036, MARKED_TILE, True),
@@ -43,13 +36,13 @@ ROAD_STYLE = {
 }
 VEHICLE_KINDS = {"tertiary", "tertiary_link", "residential", "unclassified", "service"}
 WALK_KINDS = {"footway", "path", "pedestrian"}
-GATE_KINDS = VEHICLE_KINDS          # roads that get an automatic gate in the campus fence
+GATE_KINDS = VEHICLE_KINDS
 JUNCTION_Y = 0.044
 CROSSING_Y = 0.060
 PARKING_Y = 0.026
 PAVED_Y = 0.070
-ROAD_MARGIN = 300.0          # roads are drawn this far beyond the buildings
-RAISED_MIN = 2.5             # blocks starting higher than this do not block the tour
+ROAD_MARGIN = 300.0
+RAISED_MIN = 2.5
 ROOF_ONLY_KINDS = {"roof", "carport", "canopy"}
 SPAWN_CLEARANCE = 6.0
 FENCE_LOOK = dict(cast_shadow=False, specular=0.2, shininess=24.0)
@@ -70,7 +63,7 @@ def load_overrides(path):
         return _empty_overrides()
     raw = load_json(path)
     connect_doors = {}
-    for c in raw.get("connect", []):  # a shared doorway between two touching buildings
+    for c in raw.get("connect", []):
         door = {"at": c["at"], "width": c.get("width", 4.0), "inner": True}
         for bid in c["between"]:
             connect_doors.setdefault(bid, []).append(door)
@@ -94,7 +87,6 @@ def resolve_style(b, overrides):
 
     ov = dict(by_name.get(_norm(b["name_en"]), {})) if b.get("name_en") else {}
     ov.update(by_name.get(_norm(name), {}))
-    # Doors from every source are combined rather than overridden.
     doors = list(ov.get("doors", [])) + list(by_id.get("doors", [])) \
         + list(overrides.get("connect_doors", {}).get(bid, []))
     ov.update(by_id)
@@ -202,9 +194,8 @@ def add_ground_layers(scene, data, bounds, styles=None, extra_concrete=(), extra
     for k, r in enumerate(roads):
         tex_kind, width, y, tile, full = styles[r["kind"]]
         pts = r["points"]
-        dy = 0.001 * (k % 3)        # tiny per-road offset avoids z-fighting where roads overlap
+        dy = 0.001 * (k % 3)
         if k in pieces:
-            # Marked street: markings stop before junctions, the junction itself is plain asphalt.
             for sub, plain in pieces[k]:
                 if plain:
                     add("asphalt", polyline_strip(sub, width, JUNCTION_Y + dy, ASPHALT_TILE), counted=False)
@@ -214,7 +205,6 @@ def add_ground_layers(scene, data, bounds, styles=None, extra_concrete=(), extra
         else:
             closed = len(pts) > 3 and pts[0] == pts[-1]
             add(tex_kind, polyline_strip(pts, width, y + dy, tile, full_width=full, closed=closed))
-    # Zebra crossings where a walkway crosses a street (the walkway itself runs under the asphalt).
     for corners in find_crossings(roads, widths, VEHICLE_KINDS, WALK_KINDS):
         add("crossing", quad_flat(corners, CROSSING_Y), counted=False)
     for ring in [pk["ring"] for pk in data.get("parking", []) if _inside(pk["ring"], bounds)] + list(extra_concrete):
@@ -236,12 +226,12 @@ def ray_road_hit(origin, n, segs, max_len):
         if L < 1e-6 or abs(den) < 1e-9:
             continue
         w = np.array([x0 - origin[0], z0 - origin[1]])
-        t = (w[0] * e[1] - w[1] * e[0]) / den      # along the ray
-        u = (w[0] * n[1] - w[1] * n[0]) / den      # along the segment
+        t = (w[0] * e[1] - w[1] * e[0]) / den
+        u = (w[0] * n[1] - w[1] * n[0]) / den
         if t > 0 and 0.0 <= u <= 1.0 and t <= max_len:
             en = e / L
             cosang = abs(float(n @ np.array([-en[1], en[0]])))
-            te = t - hw / max(cosang, 0.3)          # stop at the road edge, not its centre
+            te = t - hw / max(cosang, 0.3)
             if best is None or te < best:
                 best = te
     return best
@@ -251,7 +241,7 @@ def door_frame(door, door_h=2.7, jamb=0.12, depth=0.18, lift=0.0):
     """Build a doorway frame (two jambs and a lintel) as mesh parts."""
     cx, cz = door["at"]
     nx, nz = door["normal"]
-    d = np.array([nz, -nx])                          # along the wall
+    d = np.array([nz, -nx])
     ang = float(np.arctan2(d[1], d[0]))
     w = door["width"]
     parts = []
@@ -285,22 +275,21 @@ def _clean_roads(data, active, overrides, landscape):
     return {**data, "roads": roads}
 
 
-# --------------------------------------------------------------------------- build steps
 
 class _Acc:
     """Things gathered while adding buildings, needed by later steps."""
 
     def __init__(self):
-        self.report = []           # warnings printed at the end
+        self.report = []
         self.n_walls = 0
-        self.collider_edges = []   # footprints of collidable buildings (spawn search)
-        self.obstacle_edges = []   # footprints the tour must avoid
-        self.footprints = []       # all footprints (vegetation)
-        self.door_points = []      # (x, z, nx, nz) per door
+        self.collider_edges = []
+        self.obstacle_edges = []
+        self.footprints = []
+        self.door_points = []
         self.frame_parts = []
         self.stairs = []
-        self.door_stairs = []      # (door, stair or None) for outside doors
-        self.interiors = []        # (footprint, floor height) of enterable lifted buildings
+        self.door_stairs = []
+        self.interiors = []
 
 
 def _add_building(scene, b, st, acc, roof_tex):
@@ -309,7 +298,7 @@ def _add_building(scene, b, st, acc, roof_tex):
                              kind_of_side=st["facade_by_side"], default_kind=st["facade"],
                              roof_only=st["roof_only"], base=st["base"],
                              ground_kind=st["ground_facade"], doors=st["doors"], enterable=st["enterable"],
-                             lift=st["lift"], plinth=st["plinth"])
+                             lift=st["lift"], plinth=st["plinth"], recess=window_layout)
     except ValueError as e:
         acc.report.append(f"  bỏ qua {b.get('id')}: {e}")
         return
@@ -319,7 +308,6 @@ def _add_building(scene, b, st, acc, roof_tex):
     if st["base"] < RAISED_MIN and not st["roof_only"]:
         acc.obstacle_edges.append(edges)
 
-    # Walls: only the first group carries the building's collider.
     outer = np.array(b["outer"])
     xs, zs = outer[:, 0], outer[:, 1]
     for k, (kind, mesh) in enumerate(geo["walls"].items()):
@@ -328,7 +316,7 @@ def _add_building(scene, b, st, acc, roof_tex):
             obj.aabb_min = np.array([xs.min(), st["base"] + (st["lift"] if st["base"] else 0.0), zs.min()], dtype=np.float32)
             obj.aabb_max = np.array([xs.max(), st["height"] + st["lift"], zs.max()], dtype=np.float32)
             if st["enterable"] and geo["wall_edges"] is not None:
-                obj.wall_edges = geo["wall_edges"]       # walls only, so the inside is walkable
+                obj.wall_edges = geo["wall_edges"]
             else:
                 obj.footprint_edges = edges
             acc.collider_edges.append(edges)
@@ -351,13 +339,12 @@ def _add_building(scene, b, st, acc, roof_tex):
         acc.door_points.append((d["at"][0], d["at"][1], d["normal"][0], d["normal"][1]))
         acc.frame_parts += door_frame(d, lift=st["lift"])
         spec = d.get("spec") or {}
-        if spec.get("inner"):            # connecting doors between buildings: no stairs or paths
+        if spec.get("inner"):
             continue
         stair = None
         if _has_plinth(st):
             sw = spec.get("stairs")
             w_req = float(sw["width"]) if isinstance(sw, dict) and "width" in sw else d["width"] + 2.0
-            # Never wider than the straight wall the door sits on.
             back, fwd = d["run"]
             s_tot, s_c = d["edge_len"] + back + fwd, d["s_center"] + back
             w_max = 2 * min(s_c, s_tot - s_c) - 0.3
@@ -395,7 +382,6 @@ def _add_parking(scene, p, report, roof_tex):
     scene.add(_obj(g["roof"], roof_tex, specular=0.05))
     scene.add(_obj(g["bottom"], roof_tex, cast_shadow=False, specular=0.02))
 
-    # Grid of columns 0.8 m inside the outline, leaving gates free.
     gates = [np.array(gt["at"], float) for gt in p.get("gates", [])]
     cols, boxes = [], []
     for cx, cz in roof_columns(p["polygon"], float(rf.get("column_spacing", 8.0))):
@@ -469,8 +455,8 @@ def _add_campus_fence(scene, data, landscape, styles, report):
         gates += gates_from_roads(ring, data.get("roads", []), styles, kinds=GATE_KINDS)
     (solid_mesh, bar_mesh), boxes, fence_report = perimeter_fence(
         ring, gates, height=float(boundary.get("height", PERIMETER_HEIGHT)))
-    for mesh, tex, look in ((solid_mesh, "stone", dict(specular=0.10, shininess=24.0)),     # plinth + pillars
-                            (bar_mesh, "fence", dict(specular=0.22, shininess=32.0))):      # rails + pickets
+    for mesh, tex, look in ((solid_mesh, "stone", dict(specular=0.10, shininess=24.0)),
+                            (bar_mesh, "fence", dict(specular=0.22, shininess=32.0))):
         obj = _obj(mesh, facade_texture(tex), **look)
         obj.collider_boxes = boxes
         scene.add(obj)
@@ -506,7 +492,7 @@ def _add_tour(scene, data, tour_spec, obstacle_edges):
     scene.tour_waypoints, scene.tour_info = None, None
     fallback_spec = None
     from_config, straight = _config_tour_specs()
-    if from_config is not None:           # config.py waypoints take priority over tour.json
+    if from_config is not None:
         tour_spec, fallback_spec = from_config, straight
     if not tour_spec:
         return
@@ -563,14 +549,12 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
     active = [b for b in all_buildings if not resolve_style(b, overrides)["skip"]]
     data = _clean_roads(data, active, overrides, landscape)
 
-    # Grass ground plane large enough to cover everything.
     extent = max([abs(c) for b in active for p in b["outer"] for c in p] + [100.0])
     G = 2.0 * (extent + 250.0)
     scene.add(_obj(create_box((G, 0.2, G), tex_size=GRASS_TILE),
                    ground_texture if ground_texture is not None else make_ground_texture("grass"),
                    position=(0, -0.1, 0), cast_shadow=False, **GROUND_LOOK))
 
-    # Buildings, largest first.
     roof_tex = facade_texture("roof")
     acc = _Acc()
     for b in sorted(active, key=lambda b: -_polygon_area(b["outer"])):
@@ -580,7 +564,6 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
     if acc.stairs:
         scene.add(_obj(stairs_mesh(acc.stairs), facade_texture("stair"), specular=0.05))
 
-    # Parking lots defined in landscape.json.
     user_parking = landscape.get("parking", [])
     extra_concrete = [p["polygon"] for p in user_parking]
     parking_edges = [rings_to_edges([pk["ring"]]) for pk in data.get("parking", [])] \
@@ -618,7 +601,6 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
     if len(all_pts) and landscape.get("vegetation", True):
         _add_vegetation(scene, data, landscape, styles, acc, all_pts, parking_edges, paved_edges, (sx, sz))
 
-    # Moving cars / pedestrians and parked cars; a failure here never breaks the campus.
     try:
         from scene.traffic import populate_traffic
         populate_traffic(scene, data, landscape, acc.obstacle_edges, spawn_xz=(sx, sz))

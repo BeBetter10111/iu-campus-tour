@@ -12,18 +12,20 @@ def compass_text(front):
     return COMPASS_NAMES[int((bearing + 22.5) // 45) % 8], bearing
 
 
-def stop_status(stops, progress):
+def stop_status(stops, progress, current=None):
     """Return (current_name, next_name) for tour progress in [0, 1]; None if no stops.
 
     stops: list of (name, fraction_of_route). The route is a loop, so the stop after
-    the last one is the first.
+    the last one is the first. ``current``: index of the stop the tour is halted at, if
+    known (avoids rounding errors when progress lands exactly on a stop).
     """
     if not stops:
         return None
-    current = len(stops) - 1
-    for i, (_, frac) in enumerate(stops):
-        if frac <= progress:
-            current = i
+    if current is None or not 0 <= current < len(stops):
+        current = len(stops) - 1
+        for i, (_, frac) in enumerate(stops):
+            if frac <= progress + 1e-6:
+                current = i
     return stops[current][0], stops[(current + 1) % len(stops)][0]
 
 
@@ -85,12 +87,12 @@ class MenuUI:
 
     def __init__(self, overlay):
         self.overlay = overlay
-        self.items = []          # [(id, label)]
+        self.items = []
         self.selected = 0
-        self.rects = []          # pixel rects from the last draw
+        self.rects = []
         self._title = CachedText(overlay)
         self._footer = CachedText(overlay)
-        self._buttons = []       # one (normal, highlighted) pair per item
+        self._buttons = []
 
     def set_items(self, items):
         if [i for i, _ in items] != [i for i, _ in self.items]:

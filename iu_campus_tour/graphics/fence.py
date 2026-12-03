@@ -11,7 +11,6 @@ RAIL = 0.05
 POST_SPACING = 2.0
 GATE_SNAP_MAX = 8.0
 
-# Campus perimeter: masonry plinth + pillars + iron pickets, with gates.
 PERIMETER_HEIGHT = 2.0
 PLINTH_H = 0.55
 PILLAR = 0.34
@@ -24,13 +23,13 @@ GATE_PILLAR_EXTRA = 0.3
 def oriented_box(cx, cz, y0, y1, length, width, ang):
     """Build a box centred at (cx, cz), spanning y0..y1, rotated `ang` around Y."""
     c, s = np.cos(ang), np.sin(ang)
-    ax, az = c, s      # length axis
-    bx, bz = -s, c     # width axis
+    ax, az = c, s
+    bx, bz = -s, c
     hl, hw = length / 2, width / 2
     corners = [(cx + sl * hl * ax + sw * hw * bx, cz + sl * hl * az + sw * hw * bz)
                for sl, sw in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
     verts, idx = [], []
-    for k in range(4):  # side faces
+    for k in range(4):
         p, q = corners[k], corners[(k + 1) % 4]
         dx, dz = q[0] - p[0], q[1] - p[1]
         L = np.hypot(dx, dz)
@@ -39,10 +38,10 @@ def oriented_box(cx, cz, y0, y1, length, width, ang):
         verts += [[p[0], y0, p[1], *n, 0, 0], [q[0], y0, q[1], *n, 1, 0],
                   [q[0], y1, q[1], *n, 1, 1], [p[0], y1, p[1], *n, 0, 1]]
         idx += [st, st + 1, st + 2, st, st + 2, st + 3]
-    st = len(verts)  # top
+    st = len(verts)
     verts += [[x, y1, z, 0, 1, 0, 0, 0] for x, z in corners]
     idx += [st, st + 1, st + 2, st, st + 2, st + 3]
-    st = len(verts)  # bottom
+    st = len(verts)
     verts += [[x, y0, z, 0, -1, 0, 0, 0] for x, z in corners]
     idx += [st, st + 2, st + 1, st, st + 3, st + 2]
     return orient_outward(np.array(verts, np.float32), np.array(idx, np.uint32))
@@ -87,8 +86,8 @@ def fence_for_polygon(ring, gates=None, height=FENCE_HEIGHT):
         for a, b in solid_pieces(gaps[i], L, 0.05):
             seg = b - a
             mid = p0 + d * (a + seg / 2)
-            parts.append(oriented_box(mid[0], mid[1], 0.36, 0.36 + RAIL, seg, RAIL, ang))  # top rail
-            parts.append(oriented_box(mid[0], mid[1], 0.16, 0.16 + RAIL, seg, RAIL, ang))  # bottom rail
+            parts.append(oriented_box(mid[0], mid[1], 0.36, 0.36 + RAIL, seg, RAIL, ang))
+            parts.append(oriented_box(mid[0], mid[1], 0.16, 0.16 + RAIL, seg, RAIL, ang))
             k = max(int(np.ceil(seg / POST_SPACING)), 1)
             for j in range(k + 1):
                 c = p0 + d * (a + seg * j / k)
@@ -115,8 +114,8 @@ def gates_from_roads(ring, roads, styles, extra_width=1.5, min_width=3.0, kinds=
                 if abs(den) < 1e-9:
                     continue
                 w = p0 - a
-                t = (w[0] * s_vec[1] - w[1] * s_vec[0]) / den     # along the road segment
-                u = (w[0] * r_vec[1] - w[1] * r_vec[0]) / den     # along the fence edge
+                t = (w[0] * s_vec[1] - w[1] * s_vec[0]) / den
+                u = (w[0] * r_vec[1] - w[1] * r_vec[0]) / den
                 if 0.0 <= t <= 1.0 and 0.0 <= u <= 1.0:
                     at = p0 + s_vec * u
                     if not any(np.hypot(*(np.asarray(g["at"]) - at)) < 2.0 for g in gates):
@@ -138,17 +137,17 @@ def perimeter_fence(ring, gates=None, height=PERIMETER_HEIGHT):
         for a, b in solid_pieces(gaps[i], L, 0.05):
             seg = b - a
             mid = p0 + d * (a + seg / 2)
-            solid.append(oriented_box(mid[0], mid[1], 0.0, PLINTH_H, seg, 0.28, ang))            # plinth
-            for y0 in (height - 0.22, PLINTH_H + 0.12):                                        # rails
+            solid.append(oriented_box(mid[0], mid[1], 0.0, PLINTH_H, seg, 0.28, ang))
+            for y0 in (height - 0.22, PLINTH_H + 0.12):
                 bars.append(oriented_box(mid[0], mid[1], y0, y0 + 0.06, seg, 0.05, ang))
             k = max(int(np.ceil(seg / PILLAR_SPACING)), 1)
-            for j in range(k + 1):                                                             # pillars
+            for j in range(k + 1):
                 c = p0 + d * (a + seg * j / k)
-                gate_end = (j == 0 and a > 0.05) or (j == k and b < L - 0.05)                  # taller at gates
+                gate_end = (j == 0 and a > 0.05) or (j == k and b < L - 0.05)
                 top = height + (GATE_PILLAR_EXTRA if gate_end else 0.0)
                 solid.append(oriented_box(c[0], c[1], 0.0, top, PILLAR, PILLAR, ang))
             m = max(int(seg / PICKET_SPACING), 1)
-            for j in range(1, m):                                                              # pickets
+            for j in range(1, m):
                 c = p0 + d * (a + seg * j / m)
                 bars.append(oriented_box(c[0], c[1], PLINTH_H, height - 0.1, PICKET, PICKET, ang))
             boxes += _boxes_along(p0, d, a, seg, height, 0.15)

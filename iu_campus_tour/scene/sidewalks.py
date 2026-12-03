@@ -10,9 +10,9 @@ DEFAULT_KINDS = {
 KERB_W = 0.18
 KERB_H = 0.15
 STEP = 1.5
-MIN_WALK = 0.9           # narrower than this and the sidewalk is dropped
-WALL_GAP = 0.15          # space left between a sidewalk and a wall
-BLOCKER_MIN_WIDTH = 3.5  # roads at least this wide stop a sidewalk crossing them
+MIN_WALK = 0.9
+WALL_GAP = 0.15
+BLOCKER_MIN_WIDTH = 3.5
 
 
 def _min_filter(w):
@@ -112,7 +112,6 @@ def build_sidewalks(roads, styles, obstacle_edges, keepout_edges, bounds, cfg=No
     runs = plan_sidewalks(roads, styles, obstacle_edges, keepout_edges, bounds, cfg)
     walks, kerbs, length = [], [], 0.0
     for run in runs:
-        # tiny per-road height offset avoids z-fighting where two sidewalks overlap
         y_top = top + 0.0006 * (run["road"] % 7)
         w, kb = sidewalk_side(run["P"], run["side"], run["hw"], kerb_w, run["walk_w"], run["y_road"] + 0.002,
                               y_top, tile_walk, tile_kerb)

@@ -56,13 +56,11 @@ class App:
         glEnable(GL_CULL_FACE)
         glClearColor(*config.CLEAR_COLOR)
 
-        # Shaders, lighting and shadows
         self.shader = Shader.from_files("phong.vert", "phong.frag")
         self.depth_shader = Shader.from_files("shadow.vert", "shadow.frag")
         self.shadow_map = ShadowMap(config.SHADOW_MAP_SIZE)
         self.light = DirectionalLight()
 
-        # World (the OSM scene provides its own spawn point, walking heights, traffic and tour route)
         self.scene = build_campus(strict=self.strict)
         self.SPAWN_POS = getattr(self.scene, "spawn_pos", self.SPAWN_POS)
         self.SPAWN_YAW = getattr(self.scene, "spawn_yaw", self.SPAWN_YAW)
@@ -79,16 +77,14 @@ class App:
         tour_info = getattr(self.scene, "tour_info", None) or {}
         self.tour_stops = tour_info.get("stops") or []
 
-        # Building / place descriptions shown during the tour (assets/data/places.json)
         self.places = load_places(config.DATA_DIR / "places.json")
         self.stop_details = [self._stop_detail(i, name, frac * tour_path.total_length, tour_path)
                              for i, (name, frac) in enumerate(self.tour_stops)]
         self.tour = TourController(tour_path, height_fn=self._ground_at, clear_fn=self._tour_spot_clear,
                                    stops=[frac * tour_path.total_length for _, frac in self.tour_stops],
                                    stop_looks=[d["look"] for d in self.stop_details])
-        self._label_place = None        # place the tour camera is looking at while walking
+        self._label_place = None
 
-        # Overlays
         self.overlay = Overlay()
         self.menu = MenuUI(self.overlay)
         self.toast = Toast(self.overlay)
@@ -96,7 +92,6 @@ class App:
                        for k in ("help", "hint", "released", "compass", "tour", "info",
                                  "stop_panel", "place_label")}
 
-        # Render toggles and HUD state
         self.use_blinn = False
         self.shadows_on = True
         self.debug_mode = 0
@@ -106,13 +101,12 @@ class App:
         self.show_info = False
         self._info_lines = []
         self._info_acc = 0.0
-        self._last_active_mode = None   # mode we left to open the menu
+        self._last_active_mode = None
 
         self.mode = Mode.MENU
         self.mouse_captured = False
         self.set_mode(Mode.MENU)
 
-    # ------------------------------------------------------------------ state
 
     def set_mode(self, new_mode):
         """Update application state and input capture consistently."""
@@ -128,7 +122,7 @@ class App:
             if old_mode == Mode.MENU and not resume:
                 self._respawn()
                 self.help_visible, self.help_timer = True, 0.0
-            else:  # resume where we were, unless that spot is now blocked
+            else:
                 self.camera.position[1] = config.EYE_HEIGHT
                 if self.collision.collides(self.camera.position):
                     self._respawn()
@@ -166,9 +160,8 @@ class App:
         self.mouse_captured = enabled
         pygame.event.set_grab(enabled)
         pygame.mouse.set_visible(not enabled)
-        pygame.mouse.get_rel()  # discard movement accumulated before the switch
+        pygame.mouse.get_rel()
 
-    # ------------------------------------------------------------------ loop and input
 
     def run(self):
         while self.running:
@@ -262,7 +255,6 @@ class App:
 
     def _free_key(self, key):
         if key == pygame.K_SPACE and not self.camera.fly_mode:
-            # Jump only when standing on the ground (not already in the air).
             grounded_y = self._ground_at(self.camera.position[0], self.camera.position[2]) + config.EYE_HEIGHT
             if self.jump_velocity == 0.0 and self.camera.position[1] <= grounded_y + 0.05:
                 self.jump_velocity = config.JUMP_SPEED
@@ -298,7 +290,6 @@ class App:
             self.show_info = not self.show_info
             self._info_lines = []
 
-    # ------------------------------------------------------------------ update
 
     def _update(self, dt):
         keys = pygame.key.get_pressed()
@@ -335,12 +326,11 @@ class App:
         if self.camera.fly_mode:
             self.camera.position[1] = max(self.camera.position[1], 0.3)
             return
-        # Keep the camera at eye height above the walking surface (ground, stairs, raised floors).
         ground_y = self._ground_at(self.camera.position[0], self.camera.position[2]) + config.EYE_HEIGHT
         if self.jump_velocity != 0.0:
             self.jump_velocity -= config.GRAVITY * dt
             self.camera.position[1] += self.jump_velocity * dt
-            if self.camera.position[1] <= ground_y:      # landed
+            if self.camera.position[1] <= ground_y:
                 self.camera.position[1] = ground_y
                 self.jump_velocity = 0.0
         else:
@@ -359,7 +349,6 @@ class App:
             f"Debug: {self.DEBUG_NAMES[self.debug_mode]}",
         ]
 
-    # ------------------------------------------------------------------ render
 
     def _render_shadow_pass(self):
         self.shadow_map.begin()
@@ -369,7 +358,6 @@ class App:
         self.shadow_map.end(self.window.width, self.window.height)
 
     def _render(self):
-        # The shadow map is only re-rendered when the light or its frustum moved.
         if self.shadows_on and self._shadow_dirty:
             self._render_shadow_pass()
             self._shadow_dirty = False
@@ -414,7 +402,6 @@ class App:
             self.menu.draw(w, h)
             return
 
-        # Compass + clock, top right (both modes)
         name, _ = compass_text(self.camera.front)
         clock = self.light.time_label + (" (paused)" if self.light.paused else "")
         self.overlay.draw_at(self._texts["compass"].get([f"Heading: {name}    {clock}"], title=False, font_size=18,
@@ -431,9 +418,9 @@ class App:
         if self.mouse_captured and config.SHOW_CROSSHAIR:
             cx, cy = w / 2, h / 2
             dark, light = (0, 0, 0, 0.6), (1, 1, 1, 0.9)
-            ov.fill_rect(cx - 7, cy - 2, 14, 4, dark, w, h)       # dark outline
+            ov.fill_rect(cx - 7, cy - 2, 14, 4, dark, w, h)
             ov.fill_rect(cx - 2, cy - 7, 4, 14, dark, w, h)
-            ov.fill_rect(cx - 6, cy - 1, 12, 2, light, w, h)      # white cross
+            ov.fill_rect(cx - 6, cy - 1, 12, 2, light, w, h)
             ov.fill_rect(cx - 1, cy - 6, 2, 12, light, w, h)
         if self.help_visible:
             tex = texts["help"].get(HELP_LINES, font_size=18, pad=14)
@@ -455,13 +442,13 @@ class App:
         state = ("PAUSED" if self.tour.paused else "AT STOP" if self.tour.at_stop
                  else "WAITING" if self.tour.waiting else "RUNNING")
         lines = [f"Tour: {int(progress * 100)}%  ({state})  {self.tour.speed:.1f} m/s"]
-        status = stop_status(self.tour_stops, progress)
+        status = stop_status(self.tour_stops, progress,
+                             current=self.tour.stop_index if self.tour.at_stop else None)
         if status:
             lines += [f"Now at: {status[0]}", f"Next: {status[1]}"]
         lines.append("SPACE pause   +/- speed   ENTER next   T time   M menu")
         x, y, tw, th = ov.draw_at(texts["tour"].get(lines, title=False, font_size=20, pad=14),
                                   w, h, anchor="topleft")
-        # Progress bar with a tick per stop
         by = y + th + 6
         ov.fill_rect(x, by, tw, 8, (0, 0, 0, 0.55), w, h)
         ov.fill_rect(x, by, tw * progress, 8, (0.3, 0.75, 1.0, 0.95), w, h)

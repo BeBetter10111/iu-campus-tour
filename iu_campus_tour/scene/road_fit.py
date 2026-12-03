@@ -2,11 +2,11 @@ import numpy as np
 
 from scene.geometry2d import densify, nearest_on_edges, point_in_edges
 
-WIDE_KINDS_CLEARANCE = 1.4   # asphalt edge to wall: room for a kerb and a 1.2 m sidewalk
-NARROW_CLEARANCE = 0.4       # same for footways / paths
-MAX_PUSH = 3.5               # a vertex that must move further than this is cut out
-STEP = 2.0                   # resampling step (m)
-MIN_RUN = 3.0                # shortest piece worth keeping (m)
+WIDE_KINDS_CLEARANCE = 1.4
+NARROW_CLEARANCE = 0.4
+MAX_PUSH = 3.5
+STEP = 2.0
+MIN_RUN = 3.0
 ITERATIONS = 6
 
 
@@ -47,7 +47,6 @@ def fit_road(points, clearance, per_building, all_edges, max_push=MAX_PUSH, step
             break
         big = np.hypot(shift[:, 0], shift[:, 1]) > max_push
         removed |= big
-        # a little smoothing keeps the pushed line from kinking
         sm = shift.copy()
         for i in range(1, n - 1):
             if not removed[i - 1] and not removed[i + 1]:
@@ -59,7 +58,6 @@ def fit_road(points, clearance, per_building, all_edges, max_push=MAX_PUSH, step
         inside, d, _ = _probe(P[i], per_building, all_edges)
         if inside or d < clearance - 0.25:
             removed[i] = True
-    # segments that still cut a corner of a footprint
     for i in range(n - 1):
         if removed[i] or removed[i + 1]:
             continue

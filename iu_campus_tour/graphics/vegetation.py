@@ -64,8 +64,8 @@ def frond_part(x, y, z, ang, length, width, droop, shade, segs=6):
     idx = []
     for k in range(segs):
         a = 2 * k
-        idx += [a, a + 2, a + 1, a + 1, a + 2, a + 3,      # top face
-                a, a + 1, a + 2, a + 1, a + 3, a + 2]      # bottom face (no culling gaps)
+        idx += [a, a + 2, a + 1, a + 1, a + 2, a + 3,
+                a, a + 1, a + 2, a + 1, a + 3, a + 2]
     return np.array(verts, np.float32), np.array(idx, np.uint32)
 
 

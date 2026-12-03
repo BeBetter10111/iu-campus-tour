@@ -41,12 +41,12 @@ def polyline_strip(points, width, y, tile, full_width=False, closed=False):
         else:
             n0, n1 = nrm[max(i - 1, 0)], nrm[min(i, n - 2)]
         denom = 1.0 + float(n0 @ n1)
-        m = n1 if denom < 1e-6 else (n0 + n1) / denom   # U-turn: no miter
+        m = n1 if denom < 1e-6 else (n0 + n1) / denom
         ln = float(np.hypot(*m))
         miter[i] = m * (MITER_LIMIT / ln) if ln > MITER_LIMIT else m
 
     left, right = P + miter * width / 2, P - miter * width / 2
-    if closed:  # repeat the first column so the texture wraps around the ring
+    if closed:
         left, right = np.vstack([left, left[:1]]), np.vstack([right, right[:1]])
     cum = np.concatenate([[0.0], np.cumsum(length)])
     u_l, u_r = (0.0, 1.0) if full_width else (0.5 + width / 2 / tile, 0.5 - width / 2 / tile)
@@ -58,7 +58,7 @@ def polyline_strip(points, width, y, tile, full_width=False, closed=False):
         verts.append([right[i, 0], y, right[i, 1], 0, 1, 0, u_r, v])
     idx = []
     for i in range(len(left) - 1):
-        a, b, c, e = 2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3   # L_i, R_i, L_i+1, R_i+1
+        a, b, c, e = 2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3
         idx += [a, b, c, b, e, c]
     return orient_outward(np.array(verts, np.float32), np.array(idx, np.uint32))
 

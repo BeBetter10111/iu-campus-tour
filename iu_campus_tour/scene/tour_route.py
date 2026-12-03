@@ -174,7 +174,6 @@ def _route_through_stops(adj, stops, snaps):
             marks.append(len(route))
             route += [np.array(p, dtype=np.float64) for p in st["free"]]
             prev_node = None
-    # Close the loop along the roads back to the first stop.
     first, last = stops[0], stops[-1]
     if "snap" in first and "snap" in last and snaps[0] != snaps[len(stops) - 1]:
         route += [np.array(p) for p in shortest_path(adj, snaps[len(stops) - 1], snaps[0])[1:-1]]
@@ -212,7 +211,6 @@ def build_tour(roads, spec, obstacles, eye_height=1.7, waypoint_spacing=7.0):
     waypoints = [(float(x), y, float(z)) for x, z in pts]
     total = float(np.sum(np.hypot(*(np.roll(dense, -1, 0) - dense).T)))
 
-    # Where each stop lies along the route, as a fraction 0..1 (for the HUD).
     Rf = np.array(route, dtype=np.float64)
     cum_route = np.concatenate([[0.0], np.cumsum(np.hypot(*(Rf[1:] - Rf[:-1]).T))])
     total_route = max(cum_route[-1] + float(np.hypot(*(Rf[0] - Rf[-1]))), 1e-9)

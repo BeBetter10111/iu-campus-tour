@@ -26,7 +26,7 @@ class Shader:
             raise RuntimeError("Link error:\n" + glGetProgramInfoLog(self.program).decode())
         glDeleteShader(vs)
         glDeleteShader(fs)
-        self._uniforms = {}  # name -> location
+        self._uniforms = {}
 
     @classmethod
     def from_files(cls, vert_name, frag_name):
@@ -36,7 +36,7 @@ class Shader:
     @staticmethod
     def _compile(kind, source):
         """Compile one stage; on error, show the offending source lines."""
-        source = source.encode("ascii", "ignore").decode("ascii")   # drop non-ASCII comments
+        source = source.encode("ascii", "ignore").decode("ascii")
 
         sh = glCreateShader(kind)
         glShaderSource(sh, source)

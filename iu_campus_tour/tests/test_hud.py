@@ -10,7 +10,6 @@ from core.hud import CachedText, MenuUI, Toast, compass_text, stop_status
 
 class CompassTests(unittest.TestCase):
     def test_cardinal_and_diagonal_directions(self):
-        # +x = East, -z = North
         self.assertEqual(compass_text((0, 0, -1))[0], "N")
         self.assertEqual(compass_text((1, 0, 0))[0], "E")
         self.assertEqual(compass_text((0, 0, 1))[0], "S")
@@ -28,6 +27,13 @@ class StopStatusTests(unittest.TestCase):
 
     def test_wraps_after_last_stop(self):
         self.assertEqual(stop_status(self.STOPS, 0.9), ("C", "A"))
+
+    def test_progress_rounded_just_below_a_stop(self):
+        self.assertEqual(stop_status(self.STOPS, 0.3 - 1e-12), ("B", "C"))
+
+    def test_halted_stop_index_wins(self):
+        self.assertEqual(stop_status(self.STOPS, 0.1, current=2), ("C", "A"))
+        self.assertEqual(stop_status(self.STOPS, 0.45, current=None), ("B", "C"))
 
     def test_no_stops(self):
         self.assertIsNone(stop_status([], 0.5))
@@ -76,7 +82,7 @@ class MenuNavigationTests(unittest.TestCase):
         self.assertIsNone(self.menu.hit(10, 10))
         self.menu.hover(150, 240)
         self.assertEqual(self.menu.selected_id(), "quit")
-        self.menu.hover(10, 10)               # outside: selection unchanged
+        self.menu.hover(10, 10)
         self.assertEqual(self.menu.selected_id(), "quit")
 
 

@@ -68,7 +68,6 @@ def sidewalk_side(P, side, hw, kerb_w, walk_w, y_road, y_top, tile_walk, tile_ke
     up = np.array([0.0, 1.0, 0.0])
     v = cum / tile_kerb
     kerb_top = _ribbon(A_top, B_top, up, hw / tile_kerb, (hw + kerb_w) / tile_kerb, v)
-    # risers: normal is the horizontal direction pointing away from the sidewalk body
     toward_road = np.column_stack([-side * m[:, 0], np.zeros(len(P)), -side * m[:, 1]])
     toward_road /= np.maximum(np.linalg.norm(toward_road, axis=1, keepdims=True), 1e-9)
     inner = _ribbon(A_low, A_top, toward_road, 0.0, (y_top - y_road) / tile_kerb, v)

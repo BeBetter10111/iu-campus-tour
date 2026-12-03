@@ -6,9 +6,9 @@ def load_obj(path):
     """Load a Wavefront OBJ (v/vt/vn/f, polygons fanned into triangles) as a Mesh."""
     positions, uvs, normals = [], [], []
     vertices, indices = [], []
-    vertex_map = {}   # (position, uv, normal) index triple -> output vertex
+    vertex_map = {}
 
-    def resolve(token, count):   # 1-based, negative = relative to the end
+    def resolve(token, count):
         if token == "":
             return None
         i = int(token)

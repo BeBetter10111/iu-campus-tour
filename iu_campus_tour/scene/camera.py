@@ -10,9 +10,9 @@ WORLD_UP = np.array([0.0, 1.0, 0.0], dtype=np.float32)
 class FirstPersonCamera:
     def __init__(self, position=(0.0, config.EYE_HEIGHT, 8.0), yaw=-90.0, pitch=0.0):
         self.position = np.array(position, dtype=np.float32)
-        self.yaw = yaw          # degrees, 0 = +X, -90 = -Z
-        self.pitch = pitch      # degrees, clamped to +-89
-        self.fly_mode = False   # free flight (E/SPACE up, Q/Ctrl down)
+        self.yaw = yaw
+        self.pitch = pitch
+        self.fly_mode = False
         self._update_vectors()
 
     def _update_vectors(self):

@@ -8,13 +8,13 @@ from graphics.signs import arrow_angle, facing_axes, sign_image, sign_mesh, TEX_
 
 
 def test_arrow_is_relative_to_viewer():
-    at, toward = (0, 0), (0, 10)                      # board faces +Z, viewer looks toward -Z (north)
-    assert arrow_angle(at, toward, (0, -50)) == 0     # straight ahead
-    assert arrow_angle(at, toward, (50, 0)) == 90     # east is on the viewer's right
-    assert arrow_angle(at, toward, (-50, 0)) == 270   # west on the left
+    at, toward = (0, 0), (0, 10)
+    assert arrow_angle(at, toward, (0, -50)) == 0
+    assert arrow_angle(at, toward, (50, 0)) == 90
+    assert arrow_angle(at, toward, (-50, 0)) == 270
     assert arrow_angle(at, toward, (50, -50)) == 45
     assert arrow_angle(at, toward, (0, 50)) == 180
-    assert arrow_angle((0, 0), (10, 0), (0, -50)) == 90    # board faces east, viewer looks west: north is on the right
+    assert arrow_angle((0, 0), (10, 0), (0, -50)) == 90
 
 
 def test_sign_faces_outward_and_front_uv():
@@ -32,7 +32,7 @@ def test_sign_faces_outward_and_front_uv():
         assert len(front) == 2
         fv = v[np.unique(tri[front])]
         assert sorted(map(tuple, fv[:, 6:8].round(3).tolist())) == [(0, 0), (0, 1), (1, 0), (1, 1)]
-        left = fv[fv[:, 6] == 0][:, :3]               # u = 0 is the viewer's left edge
+        left = fv[fv[:, 6] == 0][:, :3]
         right = fv[fv[:, 6] == 1][:, :3]
         assert np.all((right - left)[:, [0, 2]].mean(axis=0) @ r > 0), "text would be mirrored"
         assert box[0, 4] > 1.0 and len(ring) == 4

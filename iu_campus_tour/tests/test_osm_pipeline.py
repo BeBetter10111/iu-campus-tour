@@ -461,3 +461,27 @@ if __name__ == "__main__":
         except Exception as e:
             failed += 1; print(f"ERROR {name}: {type(e).__name__}: {e}")
     sys.exit(1 if failed else 0)
+
+
+def test_recessed_windows_box_shape():
+    layout = {"centers": (1.8, 5.4, 9.0), "cy": 3.6 * 0.52, "w": 1.5, "h": 1.4, "depth": 0.3,
+              "reveal_kind": "reveal_maroon"}
+    recess = lambda k: layout if k == "maroon" else None
+    walls = build_walls(np.array(SQUARE, float), [], 7.2, 10.8, 3.6, default_kind="maroon", recess=recess)
+    assert set(walls) == {"maroon", "reveal_maroon"}
+    for kind, (v, idx) in walls.items():
+        n_geo = tri_normals(v, idx)
+        nrm = v[idx.reshape(-1, 3)[:, 0], 3:6]
+        assert np.all(np.einsum("ij,ij->i", n_geo, nrm) > 0), kind
+    rv, ri = walls["reveal_maroon"]
+    assert len(ri) > 0 and len(ri) % 24 == 0
+    spans = np.sort(np.ptp(rv[:, :3].reshape(-1, 4, 3), axis=1), axis=1)
+    assert np.allclose(spans[:, 0], 0.0, atol=1e-6) and np.allclose(spans[:, 1], 0.3, atol=1e-6)
+    assert set(np.round(spans[:, 2].astype(float), 4).tolist()) == {1.4, 1.5}
+    wv, wi = walls["maroon"]
+    tri = wv[wi.reshape(-1, 3), :3]
+    area = 0.5 * np.linalg.norm(np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]), axis=1).sum()
+    assert abs(area - 4 * 10.0 * 7.2) < 1e-4
+    edges = rings_to_edges([SQUARE])
+    assert any(point_in_edges(x, z, edges) for x, _, z in wv[:, :3])
+    assert set(build_walls(np.array(SQUARE, float), [], 7.2, 10.8, 3.6, default_kind="maroon")) == {"maroon"}

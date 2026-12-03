@@ -46,7 +46,7 @@ def test_road_through_building_is_cut_and_clear():
 
 
 def test_road_near_wall_is_pushed_out_not_deleted():
-    road = {"id": "r", "kind": "service", "points": [[-10, 23], [30, 23]]}   # 3 m from the wall, half-width 2.75
+    road = {"id": "r", "kind": "service", "points": [[-10, 23], [30, 23]]}
     obst = _edges(SQUARE)
     out, rep = fit_roads([road], STYLES, obst)
     assert len(out) == 1 and rep["moved"] == 1
@@ -99,7 +99,7 @@ def test_sidewalk_runs_stop_at_buildings_and_other_roads():
 def test_sidewalk_narrows_beside_wall():
     cfg = _load("landscape.json")["sidewalks"]
     road = {"id": "m", "kind": "residential", "points": [[-30, 0], [30, 0]]}
-    wall = [(-10, 5.2), (10, 5.2), (10, 12), (-10, 12)]      # 5.2 - 3.25 - 0.18 = 1.77 m left
+    wall = [(-10, 5.2), (10, 5.2), (10, 12), (-10, 12)]
     runs = plan_sidewalks([road], STYLES, _edges(wall), [], (-100, -100, 100, 100), cfg)
     near = [r for r in runs if r["side"] == 1]
     assert near, "a narrower sidewalk is still built"
@@ -157,7 +157,6 @@ def test_perimeter_fence_is_a_closed_loop_without_gates():
         assert any(b[0] <= x <= b[3] and b[2] <= z <= b[5] for b in boxes), (x, z)
 
 
-# ---- real campus data -----------------------------------------------------
 def _load(name):
     with open(config.ASSET_DIR / "data" / name, "r", encoding="utf-8") as f:
         return json.load(f)
@@ -186,7 +185,7 @@ def test_real_data_roads_clear_of_buildings_and_inside_fence():
     for b in solid:
         pts = np.array(b["outer"], float)
         c = pts.mean(axis=0)
-        if abs(c[0]) < 150 and -100 < c[1] < 120:           # the central compound
+        if abs(c[0]) < 150 and -100 < c[1] < 120:
             assert points_in_edges(pts, edges).all(), f"{b.get('name') or b['id']} must be inside the campus fence"
     gates = gates_from_roads(ring, fitted, styles, kinds=oc.GATE_KINDS)
     assert gates, "inner roads that leave the compound get a gate"

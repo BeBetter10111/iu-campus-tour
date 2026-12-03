@@ -6,10 +6,9 @@ from graphics.extrude import signed_area
 from scene.data import load_json
 from scene.geometry2d import dist_points_edges, points_in_edges, rings_to_edges
 
-RADIUS = {"tree": 2.6, "small": 1.5, "shrub": 0.7, "palm": 1.8}   # spacing radius per plant kind
-# Max horizontal canopy reach (see graphics/vegetation.make_plant) + small gap, so leaves never poke into walls.
+RADIUS = {"tree": 2.6, "small": 1.5, "shrub": 0.7, "palm": 1.8}
 CANOPY = {"tree": 3.6, "small": 1.9, "shrub": 0.9, "palm": 3.3}
-CHUNK = 400                                          # points per vectorised batch
+CHUNK = 400
 
 
 def load_landscape(path):
@@ -57,7 +56,7 @@ class Constraints:
         for e in self.building_edges:
             ok &= ~points_in_edges(P, e)
         ok &= dist_points_segments(P, self.all_walls) >= wall
-        if len(self.road_segs):  # clearance from the road edge (centre distance minus half width)
+        if len(self.road_segs):
             x0, z0, x1, z1, hw = self.road_segs.T
             for s in range(0, len(P), 300):
                 d = _point_segment_dist(P[s:s + 300], x0, z0, x1, z1)
@@ -71,7 +70,7 @@ class Constraints:
         if len(self.tour):
             d = np.sqrt(((P[:, None, :] - self.tour[None]) ** 2).sum(axis=2)).min(axis=1)
             ok &= d >= tour
-        for dx, dz, nx, nz in self.doors:  # keep a circle and a walkway in front of each door clear
+        for dx, dz, nx, nz in self.doors:
             rel = P - np.array([dx, dz])
             along = rel @ np.array([nx, nz])
             across = rel @ np.array([-nz, nx])
@@ -109,7 +108,6 @@ class Placer:
         names = list(kinds)
         w = np.array([kinds[k] for k in names], float)
         w /= w.sum()
-        # Pick a kind per candidate first: bigger canopies need more room from walls.
         picks = self.rng.choice(len(names), size=len(cands), p=w)
         ok = np.zeros(len(cands), bool)
         for i, k in enumerate(names):
@@ -169,7 +167,6 @@ def generate_vegetation(spec, constraints, roads, road_styles, bounds, existing_
     rng = np.random.default_rng(seed)
     pl = Placer(constraints, rng)
     stats = {}
-    # 1. Trees mapped in OSM: dropped if inside/against a building, small if near a wall.
     osm = np.asarray(existing_trees, float).reshape(-1, 2)
     inside = np.zeros(len(osm), bool)
     for e in constraints.building_edges:
@@ -180,7 +177,6 @@ def generate_vegetation(spec, constraints, roads, road_styles, bounds, existing_
             kind = "tree" if d >= CANOPY["tree"] else "small"
             pl.place(p, RADIUS[kind], kind, "osm")
     stats["osm"] = len(pl.items)
-    # 2. Hand-drawn zones, filled to `density` plants per 100 m2.
     for z in spec.get("tree_zones", []):
         poly = np.asarray(z["polygon"], float)
         area = abs(signed_area(poly))
@@ -189,7 +185,6 @@ def generate_vegetation(spec, constraints, roads, road_styles, bounds, existing_
         n = pl.add(cands, z.get("kinds", {"tree": 0.5, "small": 0.2, "shrub": 0.3}), "zone:" + z.get("name", "?"), target,
                    wall=z.get("wall_clearance", 0.8), road=z.get("road_clearance", 1.0), tour=z.get("tour_clearance", 1.8))
         stats["zone:" + z.get("name", "?")] = n
-    # 3. Rows of street trees along both sides of the larger roads.
     street = spec.get("street_trees", {})
     if street.get("enabled", True):
         x0, z0, x1, z1 = bounds
@@ -200,7 +195,6 @@ def generate_vegetation(spec, constraints, roads, road_styles, bounds, existing_
         stats["street"] = pl.add(cands, street.get("kinds", {"tree": 0.5, "small": 0.2, "palm": 0.3}), "street",
                                  int(street.get("max", 120)),
                                  wall=4.0, road=1.2, tour=2.5)
-    # 4. Scattered trees around the campus, denser close to the buildings.
     per = spec.get("perimeter", {})
     if per.get("enabled", True):
         x0, z0, x1, z1 = bounds

@@ -13,7 +13,6 @@ class SceneObject:
         self.specular, self.shininess = specular, shininess
         self.cast_shadow, self.collidable = cast_shadow, collidable
 
-        # Model = T · R · S
         self.model = (m3d.translate(*position)
                       @ m3d.rotate_y(np.radians(rotation_y))
                       @ m3d.scale(*scale))
@@ -46,14 +45,14 @@ class DynamicObject:
         if roll_deg:
             rot = rot @ m3d.rotate_x(np.radians(roll_deg))
         self.model = (m3d.translate(x, y, z) @ rot).astype(np.float32)
-        self.normal_matrix = np.ascontiguousarray(rot[:3, :3], dtype=np.float32)   # rigid -> same as inverse-transpose
+        self.normal_matrix = np.ascontiguousarray(rot[:3, :3], dtype=np.float32)
 
 
 class Scene:
     def __init__(self):
-        self.objects = []      # static objects, sorted by texture to minimise binds
-        self.dynamic = []      # moving cars / pedestrians
-        self.traffic = None    # TrafficSystem that moves them (optional)
+        self.objects = []
+        self.dynamic = []
+        self.traffic = None
 
     def add(self, obj):
         self.objects.append(obj)

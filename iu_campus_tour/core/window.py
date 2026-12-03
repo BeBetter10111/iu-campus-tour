@@ -50,7 +50,6 @@ class Window:
         return self.width / max(self.height, 1)
 
     def resize(self, width, height):
-        # A minimised window reports 0x0: keep the last valid size and skip rendering.
         if width <= 0 or height <= 0:
             self.minimized = True
             return

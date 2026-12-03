@@ -41,7 +41,7 @@ class ShadowMap:
         glViewport(0, 0, self.size, self.size)
         glBindFramebuffer(GL_FRAMEBUFFER, self.fbo)
         glClear(GL_DEPTH_BUFFER_BIT)
-        glCullFace(GL_FRONT)   # back faces only: reduces shadow acne
+        glCullFace(GL_FRONT)
 
     def end(self, width, height):
         glCullFace(GL_BACK)

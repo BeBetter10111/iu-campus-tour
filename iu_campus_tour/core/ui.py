@@ -13,11 +13,9 @@ from graphics.mesh import Mesh
 from graphics.shader import Shader
 from graphics.texture import Texture
 
-# Bundled font first (guaranteed Vietnamese glyphs), then common system fonts.
 _FALLBACK_REGULAR = ("arial.ttf", "DejaVuSans.ttf", "NotoSans-Regular.ttf", "segoeui.ttf")
 _FALLBACK_BOLD = ("arialbd.ttf", "DejaVuSans-Bold.ttf", "NotoSans-Bold.ttf", "segoeuib.ttf")
 
-# anchor name -> (horizontal, vertical) placement
 _ANCHORS = {"center": ("center", "center"),
             "topleft": ("left", "top"), "topcenter": ("center", "top"), "topright": ("right", "top"),
             "bottomleft": ("left", "bottom"), "bottomcenter": ("center", "bottom"), "bottomright": ("right", "bottom")}
@@ -49,7 +47,7 @@ class Overlay:
         ], dtype=np.float32)
         indices = np.array([0, 1, 2, 0, 2, 3], dtype=np.uint32)
         self.quad = Mesh(vertices, indices)
-        self._white = Texture(np.full((1, 1, 4), 255, dtype=np.uint8))   # tinted for solid rectangles
+        self._white = Texture(np.full((1, 1, 4), 255, dtype=np.uint8))
 
     def make_text_texture(self, lines, size=None, title=True, font_size=30,
                           min_size=None, pad=20, align="left",
@@ -75,7 +73,7 @@ class Overlay:
             width, height = max(width, min_size[0]), max(height, min_size[1])
         y = pad
         if align != "left" and min_size is not None and size is None:
-            y = max(pad, (height - content_height) // 2)    # keep the text centred in an enlarged box
+            y = max(pad, (height - content_height) // 2)
 
         img = Image.new("RGBA", (width, height), tuple(bg))
         draw = ImageDraw.Draw(img)

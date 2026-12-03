@@ -5,7 +5,7 @@ from scene.geometry2d import circle_hits_rings, dist_to_edges
 
 
 class CollisionWorld:
-    MAX_STEP = 0.25   # m per collision sub-step
+    MAX_STEP = 0.25
 
     def __init__(self, objects):
         """Collect one AABB per collidable object plus every extra collider box.
@@ -24,7 +24,7 @@ class CollisionWorld:
                 maxs.extend(b[:, 3:])
                 owners.extend([None] * len(b))
         self.owners = owners
-        self.dynamic_source = None     # object with .circles() -> (n, 4) x, z, r, top (cars, pedestrians)
+        self.dynamic_source = None
         self.collidable_objects = [o for o in owners if o is not None]
         self.aabb_mins = np.array(mins, dtype=np.float32).reshape(-1, 3)
         self.aabb_maxs = np.array(maxs, dtype=np.float32).reshape(-1, 3)
@@ -68,7 +68,7 @@ class CollisionWorld:
         if len(c) == 0:
             return False
         feet = pos[1] - config.EYE_HEIGHT
-        if feet >= 0.05 + float(c[:, 3].max()):      # flying above everything
+        if feet >= 0.05 + float(c[:, 3].max()):
             return False
         d = np.hypot(c[:, 0] - pos[0], c[:, 1] - pos[2])
         hit = (d < c[:, 2] + config.PLAYER_RADIUS) & (feet < c[:, 3])

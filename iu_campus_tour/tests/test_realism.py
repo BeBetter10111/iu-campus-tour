@@ -15,7 +15,6 @@ from scene.tour import TourController
 from scene import traffic as T
 
 
-# lighting
 def _at(phase):
     light = DirectionalLight()
     light.phase = phase
@@ -35,7 +34,7 @@ def test_night_is_dim_but_readable():
     day = float(noon.color.sum() + noon.ambient.sum())
     night = float(midnight.color.sum() + midnight.ambient.sum())
     assert 0.25 * day < night < 0.6 * day
-    assert midnight.ambient[2] > midnight.ambient[0]          # bluish moonlight
+    assert midnight.ambient[2] > midnight.ambient[0]
 
 
 def test_pause_freezes_clock():
@@ -46,7 +45,6 @@ def test_pause_freezes_clock():
     assert light.phase == phase
 
 
-# zebra crossings
 WIDTHS = {"tertiary": 8.0, "footway": 2.8}
 STREET = {"kind": "tertiary", "points": [[-50, 0], [50, 0]]}
 
@@ -57,7 +55,7 @@ def test_crossing_where_footway_crosses_street():
     assert len(quads) == 1
     xs = [c[0] for c in quads[0]]
     zs = [c[1] for c in quads[0]]
-    assert max(zs) - min(zs) < 8.0 and max(xs) - min(xs) == 3.0   # spans the carriageway, 3 m wide
+    assert max(zs) - min(zs) < 8.0 and max(xs) - min(xs) == 3.0
 
 
 def test_no_crossing_for_footway_ending_at_street():
@@ -65,7 +63,6 @@ def test_no_crossing_for_footway_ending_at_street():
     assert find_crossings([STREET, walk], WIDTHS, {"tertiary"}, {"footway"}) == []
 
 
-# guided tour
 def _tour(clear=None):
     path = CatmullRomPath([(0, 1.7, 0), (100, 1.7, 0), (200, 1.7, 0), (300, 1.7, 0)], closed=False)
     tour = TourController(path, clear_fn=clear)
@@ -97,7 +94,7 @@ def test_tour_steps_around_instead_of_walking_through():
         assert gap > config.PLAYER_RADIUS
         widest = max(widest, abs(tour.offset))
     assert widest > 1.0
-    assert cam.position[0] > car[0, 0]            # walked past the car
+    assert cam.position[0] > car[0, 0]
 
 
 def test_tour_returns_to_path_when_free():
@@ -108,7 +105,6 @@ def test_tour_returns_to_path_when_free():
     assert tour.offset == 0.0
 
 
-# traffic
 def test_blocked_precheck_matches_full_check():
     rng = np.random.default_rng(1)
     graph = {(0.0, 0.0): {(50.0, 0.0): 50.0}, (50.0, 0.0): {(0.0, 0.0): 50.0}}

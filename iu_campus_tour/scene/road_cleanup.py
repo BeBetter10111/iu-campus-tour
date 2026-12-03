@@ -73,13 +73,11 @@ def clip_roads_to_buildings(roads, building_rings, min_len=3.0, connect_tol=1.5)
         if len(P) < 2:
             out.append(r)
             continue
-        # quick reject: no vertex inside and no crossing -> untouched
         crossings = [np.sort(np.concatenate([_seg_params(a, b, e) for e in edge_sets]))
                      for a, b in zip(P[:-1], P[1:])]
         if not any(len(c) for c in crossings) and not any(inside(p) for p in P):
             out.append(r)
             continue
-        # walk the polyline, splitting at crossings, and collect the outside runs
         pieces, cur, cur_start_cut = [], [], False
         for (a, b), ts in zip(zip(P[:-1], P[1:]), crossings):
             cuts = [0.0] + list(ts) + [1.0]
@@ -191,15 +189,12 @@ def split_at_junctions(roads, widths, marked_kinds, vehicle_kinds, step=0.5, pad
                     continue
                 other = ab[m] / max(np.hypot(*ab[m]), 1e-12)
                 cos = abs(float(other @ tang[k]))
-                # a parallel neighbour (other carriageway of a dual road) is not a junction
                 if cos > 0.94 and d[m] > max(hw, hw2):
                     continue
-                # our cross-section reaches the other strip only if d < hw2 + hw*|cos(angle)|
                 if d[m] < hw2 + hw * cos + 0.3:
                     plain[k] = True
         if not plain.any():
             continue
-        # grow plain zones by `pad`, then swallow marked runs too short to read as a road
         grow = np.zeros_like(plain)
         for k in np.nonzero(plain)[0]:
             grow |= np.abs(s - s[k]) <= pad
@@ -222,8 +217,8 @@ def split_at_junctions(roads, widths, marked_kinds, vehicle_kinds, step=0.5, pad
     return result
 
 
-CROSSING_WIDTH = 3.0      # m along the street (how wide the zebra is)
-CROSSING_INSET = 0.35     # m kept free at each kerb so the stripes do not reach the road edge
+CROSSING_WIDTH = 3.0
+CROSSING_INSET = 0.35
 
 
 def find_crossings(roads, widths, vehicle_kinds, walk_kinds, merge_dist=4.0):
@@ -237,7 +232,7 @@ def find_crossings(roads, widths, vehicle_kinds, walk_kinds, merge_dist=4.0):
                for r in roads if r.get("kind") in vehicle_kinds and len(r["points"]) > 1]
     walks = [np.asarray(r["points"], float)
              for r in roads if r.get("kind") in walk_kinds and len(r["points"]) > 1]
-    found = []                                     # (x, z, street index)
+    found = []
     quads = []
     for W in walks:
         wcum = np.concatenate([[0.0], np.cumsum(np.hypot(*(W[1:] - W[:-1]).T))])
@@ -259,14 +254,13 @@ def find_crossings(roads, widths, vehicle_kinds, walk_kinds, merge_dist=4.0):
                         continue
                     p = a + r * t
                     at = wcum[k] + t * float(np.hypot(*r))
-                    # the walkway must continue on both sides of the street centre line
                     if at < 0.8 * hw or wcum[-1] - at < 0.8 * hw:
                         continue
                     if any(j == si and np.hypot(p[0] - x, p[1] - z) < merge_dist for x, z, j in found):
                         continue
                     found.append((p[0], p[1], si))
-                    sd = s / max(np.hypot(*s), 1e-12)          # along the street
-                    n = np.array([-sd[1], sd[0]])              # across the street
+                    sd = s / max(np.hypot(*s), 1e-12)
+                    n = np.array([-sd[1], sd[0]])
                     half_u = max(hw - CROSSING_INSET, 0.5)
                     half_v = CROSSING_WIDTH / 2
                     quad = []

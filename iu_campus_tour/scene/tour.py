@@ -2,15 +2,15 @@ import numpy as np
 
 import config
 
-YIELD_DISTANCE = 2.2      # m: stop when a person / car is this close in front of the camera
-YIELD_MAX_WAIT = 4.0      # s: then carry on anyway (the other agent may be waiting for us too)
-YIELD_IGNORE = 2.0        # s: how long to ignore the blocker after giving up waiting
-ACCEL = 4.0               # 1/s: how quickly the walking speed follows its target
-CAR_RADIUS_MIN = 0.6      # obstacle circles at least this big are cars
-CAR_LOOKAHEAD = 9.0       # m: an oncoming car is noticed this far ahead
-SIDESTEP_MAX = 3.2        # m: furthest the tour leaves its path to let someone pass
-SIDESTEP_SPEED = 1.8      # m/s sideways
-SIDESTEP_GAP = {False: 0.35, True: 0.6}   # extra lateral space kept from a pedestrian / car
+YIELD_DISTANCE = 2.2
+YIELD_MAX_WAIT = 4.0
+YIELD_IGNORE = 2.0
+ACCEL = 4.0
+CAR_RADIUS_MIN = 0.6
+CAR_LOOKAHEAD = 9.0
+SIDESTEP_MAX = 3.2
+SIDESTEP_SPEED = 1.8
+SIDESTEP_GAP = {False: 0.35, True: 0.6}
 
 
 class TourController:
@@ -27,19 +27,19 @@ class TourController:
         self.stop_looks = [looks[i] if i < len(looks) else None for i in range(len(self.stops))]
         self.dwell_seconds = float(getattr(config, "TOUR_STOP_SECONDS", 8.0)
                                    if dwell_seconds is None else dwell_seconds)
-        self.at_stop = False            # True while halted at a stop
-        self.stop_index = None          # last stop reached (index into ``stops``)
-        self.dwell_remaining = 0.0      # seconds left at the current stop
-        self.height_fn = height_fn      # (x, z) -> ground height (stairs, raised floors)
-        self.clear_fn = clear_fn        # (x, z) -> True if the camera may stand there (no wall/tree)
-        self.offset = 0.0               # sideways step away from the path (m), to let someone pass
+        self.at_stop = False
+        self.stop_index = None
+        self.dwell_remaining = 0.0
+        self.height_fn = height_fn
+        self.clear_fn = clear_fn
+        self.offset = 0.0
         self._offset_target = 0.0
         self._lift = 0.0
         self.s = 0.0
         self.paused = False
         self.speed = config.TOUR_SPEED
-        self.velocity = 0.0             # actual walking speed (eases in/out, 0 while yielding)
-        self.waiting = False            # True while letting a pedestrian / car pass
+        self.velocity = 0.0
+        self.waiting = False
         self._wait = 0.0
         self._ignore = 0.0
 
@@ -57,11 +57,10 @@ class TourController:
         if self._stops_enabled():
             total = self.path.total_length
             for i, st in enumerate(self.stops):
-                if min(st, total - st) < 1e-6:      # a stop right at the start
+                if min(st, total - st) < 1e-6:
                     self._arrive(i)
                     break
 
-    # ------------------------------------------------------------------ stops
 
     def _stops_enabled(self):
         return bool(self.stops) and self.dwell_seconds > 0.0
@@ -181,19 +180,18 @@ class TourController:
         if i is not None:
             off = self._sidestep_for(local, i)
             if off is not None:
-                # step aside (like a pedestrian on the road) and walk on slowly
                 self._offset_target, self._wait = off, 0.0
                 target = self.speed * 0.5
             else:
                 self._wait += dt
-                if self._wait > YIELD_MAX_WAIT:          # give up waiting, ignore the blocker a while
+                if self._wait > YIELD_MAX_WAIT:
                     self._ignore, self._wait = YIELD_IGNORE, 0.0
                 else:
                     target, self.waiting = 0.0, True
         else:
             self._wait = 0.0
             if self._offset_target != 0.0 and self._path_free(local) and self._is_clear(0.0):
-                self._offset_target = 0.0                # way is free again: back onto the path
+                self._offset_target = 0.0
         self._ignore = max(0.0, self._ignore - dt)
         return target
 
@@ -202,7 +200,6 @@ class TourController:
         (moving cars / pedestrians) the tour should not walk through."""
         if not self.paused:
             if self.at_stop:
-                # Halted at a stop: count down, stay in place (the info panel is shown).
                 self.dwell_remaining = max(0.0, self.dwell_remaining - dt)
                 if self.dwell_remaining <= 0.0:
                     self.at_stop = False
@@ -214,7 +211,7 @@ class TourController:
                 if self.offset != self._offset_target:
                     target = min(target, self.speed * 0.5)
                 to_stop = self._distance_to_next_stop()
-                if to_stop is not None:      # slow down gently before the next stop
+                if to_stop is not None:
                     target = min(target, 0.8 + 0.9 * to_stop)
                 self.velocity += (target - self.velocity) * min(1.0, ACCEL * dt)
                 s_old = self.s
@@ -223,7 +220,6 @@ class TourController:
                 if i is not None:
                     self._arrive(i)
 
-            # Position: on the path, shifted sideways by the offset, lifted onto stairs/floors.
             camera.position = self.path.point_at_distance(self.s)
             if self.offset != 0.0:
                 _, t, n = self._frame()
@@ -235,8 +231,6 @@ class TourController:
                 self._lift += (target_h - self._lift) * (1 - np.exp(-8.0 * dt))
                 camera.position[1] += self._lift
 
-            # View: turn smoothly towards a point further along the path,
-            # or towards the described building while halted at a stop.
             look = self._look_target()
             if look is not None:
                 desired = np.array([float(look[0]) - float(camera.position[0]), 0.0,

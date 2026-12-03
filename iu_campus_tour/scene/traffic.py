@@ -17,31 +17,29 @@ LANE_WIDTH = {"tertiary": 8.5, "tertiary_link": 5.5, "residential": 6.5, "unclas
 ROAD_WIDTH = {"tertiary": 8.5, "tertiary_link": 5.5, "residential": 6.5, "unclassified": 5.5, "service": 5.5,
               "track": 3.5, "cycleway": 3.0, "pedestrian": 4.5, "footway": 2.8, "path": 2.2}
 
-# pedestrian hazard avoidance
-PED_SEE_RANGE = 22.0              # m: how far a pedestrian notices a car
-PED_FOV = math.radians(110.0)     # half-angle of the field of view (a car behind is not "seen")
-PED_HEAR_RANGE = 6.0              # m: a car this close is noticed even outside the field of view
+PED_SEE_RANGE = 22.0
+PED_FOV = math.radians(110.0)
+PED_HEAR_RANGE = 6.0
 CAR_HALF_WIDTH = 0.9
-CAR_CORRIDOR = CAR_HALF_WIDTH + 0.3 + 0.6   # lateral half-width of a car's path that a person must leave
-ROADSIDE_MARGIN = 0.6             # m beyond the paved edge where a dodging person stands
-DODGE_SPEED = 2.2                 # m/s sideways while stepping out of the way
+CAR_CORRIDOR = CAR_HALF_WIDTH + 0.3 + 0.6
+ROADSIDE_MARGIN = 0.6
+DODGE_SPEED = 2.2
 TREE_CLEARANCE = {"tree": 1.2, "small": 1.0, "palm": 1.0, "shrub": 1.1}
 WALL_CLEARANCE = 0.5
 
 DEFAULTS = {"enabled": True, "cars": 30, "pedestrians": 100, "parked_cars": 30,
             "car_speed": 6.0, "ped_speed": 1.3, "seed": 2000}
 
-# palette
-PALETTE = [  # (r, g, b) 0-255, index = position
+PALETTE = [
     (200, 40, 40), (40, 90, 190), (235, 235, 235), (30, 30, 35), (190, 190, 195), (230, 190, 40),
-    (40, 140, 80), (150, 60, 160),                                    # 0-7  body colours
-    (20, 20, 22), (150, 200, 230), (255, 240, 170), (210, 30, 30),    # 8 tyre 9 glass 10 lamp 11 tail
-    (235, 190, 150), (120, 80, 55), (60, 60, 70), (50, 70, 120),      # 12 skin 13 hair 14 trousers 15 jeans
-    (230, 230, 230), (210, 90, 70), (70, 130, 190), (240, 200, 70),   # 16-19 shirts
-    (90, 160, 100), (180, 110, 190), (45, 45, 50), (110, 85, 60),     # 20-23
+    (40, 140, 80), (150, 60, 160),
+    (20, 20, 22), (150, 200, 230), (255, 240, 170), (210, 30, 30),
+    (235, 190, 150), (120, 80, 55), (60, 60, 70), (50, 70, 120),
+    (230, 230, 230), (210, 90, 70), (70, 130, 190), (240, 200, 70),
+    (90, 160, 100), (180, 110, 190), (45, 45, 50), (110, 85, 60),
 ]
-PALETTE_N = 8   # palette image is PALETTE_N x PALETTE_N cells
-CELL = 4        # pixels per cell
+PALETTE_N = 8
+CELL = 4
 
 
 def palette_image():
@@ -77,7 +75,6 @@ def _near(blockers, x, z, margin=0.0):
             if x0 - margin <= x <= x1 + margin and z0 - margin <= z <= z1 + margin]
 
 
-# ------------------------------------------------------------------ meshes
 def _part(cx, cy, cz, sx, sy, sz, colour):
     """One axis-aligned box (centre + size) painted with a single palette colour."""
     size = np.array([sx, sy, sz], np.float32)
@@ -117,7 +114,6 @@ def person_arrays(shirt=16, trousers=14, hair=13):
     return merge_meshes(parts)
 
 
-# ------------------------------------------------------------------ road graph
 def _segment_clear(a, b, blockers, step=1.5):
     """True if no sample along a-b is inside (or touching) any blocker footprint."""
     n = max(2, int(math.hypot(b[0] - a[0], b[1] - a[1]) / step) + 1)
@@ -145,7 +141,6 @@ def usable_graph(roads, kinds, blockers, bounds=None):
     return out
 
 
-# ------------------------------------------------------------------ agents
 class Agent:
     """Walks along graph edges on the right-hand lane. Pure data + update logic."""
 
@@ -160,19 +155,18 @@ class Agent:
         self.phase = rng.uniform(0, 6.28)
         self.wait = 0.0
         self.ghost = 0.0
-        self.widths = None            # {(a, b): paved width} of the graph edges (pedestrians)
+        self.widths = None
         self.half_width = 1.4
-        self.dodge = 0.0              # extra lateral offset (m, + = right) while avoiding a car
+        self.dodge = 0.0
         self.dodge_target = 0.0
-        self.alert = 0.0              # > 0 while a pedestrian is waiting at the roadside for a car
+        self.alert = 0.0
         self._replan = 0.0
-        self.crossing = False         # a car is coming while this person crosses its road
+        self.crossing = False
         self._edge_len = 1.0
         self._set_edge(node, nxt)
         self.x, self.z = self._target()
         self.yaw = self._heading
 
-    # geometry
     def _set_edge(self, a, b):
         self.node, self.nxt = a, b
         dx, dz = b[0] - a[0], b[1] - a[1]
@@ -204,7 +198,7 @@ class Agent:
         here, came = self.nxt, self.node
         options = [n for n in self.graph[here] if n != came]
         if not options:
-            return came                      # dead end -> turn around
+            return came
         hx, hz = self._dir
         w = []
         for n in options:
@@ -213,7 +207,6 @@ class Agent:
         w = np.array(w) / sum(w)
         return options[int(self.rng.choice(len(options), p=w))]
 
-    # pedestrian: notice cars and step onto the roadside
     def _car_threats(self, cars):
         """(seen, near): ``seen`` = (distance, lateral) of visible cars whose path covers this person,
         ``near`` = lateral offsets (in this edge's frame) of every car close enough to matter."""
@@ -228,25 +221,24 @@ class Agent:
             if d > PED_SEE_RANGE:
                 continue
             lat_here = (c.x - bx) * rx + (c.z - bz) * rz
-            # only cars running along this way (roughly parallel) occupy a lateral band of it
             parallel = abs(math.cos(c.yaw) * dx + math.sin(c.yaw) * dz) > 0.5
             if parallel and d < 16.0:
                 near.append(lat_here)
             cc, cs = math.cos(c.yaw), math.sin(c.yaw)
-            fwd = -vx * cc - vz * cs                  # this person in the car's frame
+            fwd = -vx * cc - vz * cs
             lat = vx * cs - vz * cc
             if not -c.length / 2 < fwd < 25.0:
-                continue                              # car already past / too far down the road
+                continue
             on_this_road = parallel and abs(lat_here) < self.half_width + 0.5
             if not on_this_road and abs(lat) >= CAR_CORRIDOR:
-                continue                              # the car will not pass here
+                continue
             visible = d < PED_HEAR_RANGE or (d > 1e-6 and (vx * hx + vz * hz) / d >= math.cos(PED_FOV))
             if not visible:
                 continue
             if on_this_road:
                 seen.append((d, lat_here))
             else:
-                crossing = True                       # crossing the car's road: finish crossing quickly
+                crossing = True
         self.crossing = crossing
         return seen, near
 
@@ -271,7 +263,7 @@ class Agent:
         p = self.lane + self.dodge
         edge = self.half_width + ROADSIDE_MARGIN
         primary = min(seen)[1]
-        if abs(p - primary) < 0.05:                   # dead centre: prefer the side already chosen / right
+        if abs(p - primary) < 0.05:
             first = 1 if self.dodge_target >= 0 else -1
         else:
             first = 1 if p > primary else -1
@@ -282,28 +274,26 @@ class Agent:
                 in_lane = any(abs(off - c) < CAR_CORRIDOR for c in lanes)
                 crosses = any(min(p, off) < c < max(p, off) and abs(c - p) > 0.05 for c in lanes)
                 if crosses:
-                    break                             # this side means walking in front of a car
+                    break
                 if not in_lane and self._path_clear(p, off, blockers, trees):
                     return off
-                off -= side * 0.4                     # a little closer to the road, still outside its lanes
+                off -= side * 0.4
         return None
 
     def _avoid_cars(self, dt, cars, blockers, trees):
         seen, near = self._car_threats(cars)
         if seen:
-            self.alert = 1.0                          # keep waiting ~1 s after the car has gone
+            self.alert = 1.0
             self._replan -= dt
             if self._replan <= 0.0:
                 self._replan = 0.3
                 off = self._plan_dodge(seen, near, blockers, trees)
-                # no safe roadside spot -> stand still where we are (the car stops for us)
                 self.dodge_target = (off - self.lane) if off is not None else self.dodge
         else:
             self.alert = max(0.0, self.alert - dt)
             self._replan = 0.0
             if self.alert <= 0.0 and self.dodge != 0.0:
                 p, back = self.lane + self.dodge, self.lane
-                # step back onto the path only when no car is around that lane and the way is clear
                 if not any(abs(back - c) < CAR_CORRIDOR or min(p, back) < c < max(p, back) for c in near) \
                         and self._path_clear(p, back, blockers, trees):
                     self.dodge_target = 0.0
@@ -321,24 +311,23 @@ class Agent:
                 cars = [o for o in others if o.kind == "car"]
             self._avoid_cars(dt, cars, blockers, trees)
             if self.alert > 0.0 or self.dodge != 0.0:
-                # waiting at the roadside: do not walk on (the path ahead may hold trees)
                 self.speed = 0.0
                 self.wait = 0.0
                 self._settle(dt)
                 return
         blocked = self._blocked(others, player)
         if self.kind == "ped" and self.crossing:
-            blocked = False                           # never freeze in the middle of a carriageway
+            blocked = False
         if blocked and self.ghost <= 0.0:
             self.wait += dt
-            if self.wait > 5.0:                  # deadlock breaker: ignore others for a moment
+            if self.wait > 5.0:
                 self.ghost, self.wait = 3.0, 0.0
         else:
             self.wait = 0.0
         self.ghost = max(0.0, self.ghost - dt)
         want = 0.0 if (blocked and self.ghost <= 0.0) else self.base_speed
         if self.kind == "ped" and self.crossing and want > 0.0:
-            want = self.base_speed * 1.8              # hurry across, never step sideways along the lane
+            want = self.base_speed * 1.8
         self.speed += (want - self.speed) * min(1.0, (6.0 if want == 0.0 else 2.5) * dt)
         self.s += self.speed * dt
         while self.s >= self._edge_len:
@@ -346,7 +335,7 @@ class Agent:
             a, b = self.nxt, self._choose_next()
             self._set_edge(a, b)
         tx, tz = self._target()
-        if any(point_in_edges(tx, tz, e) for e in _near(blockers, tx, tz)):    # never step into a building
+        if any(point_in_edges(tx, tz, e) for e in _near(blockers, tx, tz)):
             a, b = self.nxt, self.node
             self.s = max(0.0, self._edge_len - self.s)
             self._set_edge(a, b)
@@ -368,9 +357,6 @@ class Agent:
         half_w = 1.25 if self.kind == "car" else 0.55
         c, s = math.cos(self.yaw), math.sin(self.yaw)
         pts = [(player[0], player[1], 0.35)] if player is not None else []
-        # cheap distance pre-check: a circle can only block if it lies inside the look-ahead box,
-        # i.e. within hypot(gap + r + length/2, half_w + r) <= gap + length/2 + half_w + 2r of this
-        # agent; other agents farther than that are skipped (same result, far fewer circles)
         x, z, base = self.x, self.z, gap + self.length / 2 + half_w
         for o in others:
             if o is self:
@@ -481,7 +467,6 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
     return TrafficSystem(cars + peds, blockers, trees)
 
 
-# ------------------------------------------------------------------ parked cars
 def roof_columns(polygon, spacing):
     """Column centres of a roofed car park (same layout rule as the roof builder)."""
     poly = np.asarray(polygon, float)
@@ -514,7 +499,6 @@ def parked_car_spots(polygon, gates, rng, limit, columns=()):
     return spots[:limit]
 
 
-# ------------------------------------------------------------------ scene hookup (needs GL)
 def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
     """Add parked cars + moving cars/pedestrians to ``scene``. Never raises into the caller."""
     from graphics.mesh import Mesh
@@ -540,7 +524,6 @@ def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
             mesh_cache[("p", i)] = Mesh(*person_arrays(shirts[i % 6], trousers[(i * 5 + 1) % 6], 13 if i % 2 else 22))
         return mesh_cache[("p", i)]
 
-    # parked cars: ordinary static, collidable objects inside the user-defined parking lots
     n_parked = 0
     budget = int(cfg["parked_cars"])
     for p in landscape.get("parking", []):

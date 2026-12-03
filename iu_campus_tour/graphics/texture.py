@@ -32,7 +32,7 @@ class Texture:
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
 
-        try:  # anisotropic filtering is an extension; skip it if unsupported
+        try:
             max_aniso = glGetFloatv(_MAX_TEX_MAX_ANISOTROPY)
             glTexParameterf(GL_TEXTURE_2D, _TEX_MAX_ANISOTROPY, min(8.0, float(max_aniso)))
         except Exception:
@@ -96,7 +96,7 @@ class Cubemap:
                    horizon=(0.75, 0.88, 0.97), ground=(0.45, 0.42, 0.38)):
         zen, hor, gnd = (np.array(c, dtype=np.float32) for c in (zenith, horizon, ground))
         rows = np.arange(size, dtype=np.float32)
-        e = (0.5 - (rows + 0.5) / size) * 2.0           # +1 at the top row, -1 at the bottom
+        e = (0.5 - (rows + 0.5) / size) * 2.0
         up, down = np.clip(e, 0, 1)[:, None], np.clip(-e, 0, 1)[:, None]
         col = hor + (zen - hor) * up
         col = col + (gnd - col) * down
