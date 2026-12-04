@@ -134,7 +134,6 @@ STRAIGHT = [{"kind": "service", "points": [[0, 0], [100, 0], [200, 0]]}]
 
 
 def _road_pair(ped_x, car_x, car_dir, trees=None, ped_dir=1):
-    """One pedestrian and one car on a straight 5.5 m service road along +X."""
     rng = np.random.default_rng(0)
     cg = T.usable_graph(STRAIGHT, T.CAR_KINDS, [])
     pg = T.usable_graph(STRAIGHT, T.PED_KINDS, [])

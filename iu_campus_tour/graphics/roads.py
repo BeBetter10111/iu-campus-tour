@@ -1,14 +1,10 @@
-"""Flat ground meshes (road strips, filled polygons) and small mesh utilities."""
-
 import numpy as np
 
 from graphics.extrude import dedupe, flat_polygon
 
 MITER_LIMIT = 2.0
 
-
 def orient_outward(verts, idx):
-    """Flip triangle winding if most triangles disagree with the vertex normals."""
     tri = verts[idx.reshape(-1, 3)]
     geo = np.cross(tri[:, 1, :3] - tri[:, 0, :3], tri[:, 2, :3] - tri[:, 0, :3])
     if len(geo) and np.median((geo * tri[:, 0, 3:6]).sum(axis=1)) < 0:
@@ -21,7 +17,6 @@ def _drop_closing_point(P):
 
 
 def polyline_strip(points, width, y, tile, full_width=False, closed=False):
-    """Build a flat strip of `width` along a polyline (mitred corners)."""
     P = dedupe(points, 0.05)
     if closed:
         P = _drop_closing_point(P)
@@ -64,7 +59,6 @@ def polyline_strip(points, width, y, tile, full_width=False, closed=False):
 
 
 def polygon_flat(ring, y, tile):
-    """Upward-facing filled polygon (parking lots, paved areas)."""
     ring = _drop_closing_point(dedupe(ring, 0.05))
     if len(ring) < 3:
         return None
@@ -72,7 +66,6 @@ def polygon_flat(ring, y, tile):
 
 
 def merge_meshes(parts):
-    """Concatenate (verts, idx) pairs into one mesh; None entries are skipped."""
     parts = [p for p in parts if p is not None]
     if not parts:
         return None
@@ -85,6 +78,5 @@ def merge_meshes(parts):
 
 
 def quad_flat(corners, y):
-    """Flat upward-facing quad from 4 corners ``(x, z, u, v)`` given in order around the quad."""
     verts = np.array([[x, y, z, 0, 1, 0, u, v] for x, z, u, v in corners], np.float32)
     return orient_outward(verts, np.array([0, 1, 2, 0, 2, 3], np.uint32))

@@ -5,12 +5,11 @@ import numpy as np
 from graphics.fence import oriented_box
 from graphics.roads import merge_meshes
 
-BENCH_LENGTH = 1.9
+BENCH_LENGTH = 2.0
 BENCH_DEPTH = 0.55
 
 
 def bench_parts(cx, cz, ang, back_sign=1, length=BENCH_LENGTH, depth=BENCH_DEPTH):
-    """Build the mesh parts for a bench."""
     al = np.array([math.cos(ang), math.sin(ang)])
     ac = np.array([-math.sin(ang), math.cos(ang)])
     seat_d = depth * 0.8
@@ -24,7 +23,6 @@ def bench_parts(cx, cz, ang, back_sign=1, length=BENCH_LENGTH, depth=BENCH_DEPTH
 
 
 def bench_box(cx, cz, ang, length=BENCH_LENGTH, depth=BENCH_DEPTH):
-    """Return a collision box for a bench."""
     c, s = abs(math.cos(ang)), abs(math.sin(ang))
     hx = (length * c + depth * s) / 2
     hz = (length * s + depth * c) / 2
@@ -32,9 +30,6 @@ def bench_box(cx, cz, ang, length=BENCH_LENGTH, depth=BENCH_DEPTH):
 
 
 def place_benches(polygon, count, min_spacing, avoid, rng, edge_offset=0.6):
-    """Randomly place benches along the two long edges of a rectangular walkway.
-
-    `avoid` is a list of (x, z, radius) keep-out circles. Returns (x, z, angle, back_sign)."""
     poly = np.asarray(polygon, float)
     lo, hi = poly.min(axis=0), poly.max(axis=0)
     center = (lo + hi) / 2
@@ -60,14 +55,12 @@ def place_benches(polygon, count, min_spacing, avoid, rng, edge_offset=0.6):
 
 
 def benches_mesh(placements):
-    """Return ((verts, idx), collision boxes) for all benches."""
     parts = [pt for cx, cz, ang, bs in placements for pt in bench_parts(cx, cz, ang, bs)]
     boxes = np.array([bench_box(cx, cz, ang) for cx, cz, ang, _ in placements], np.float32).reshape(-1, 6)
     return merge_meshes(parts), boxes
 
 
 def pergola_parts(cx, cz, ang, width=3.0, depth=2.2, height=2.8, post=0.16):
-    """White garden arch over a walkway: 4 posts, 2 cross beams and roof slats. ang = walkway direction."""
     al = np.array([math.cos(ang), math.sin(ang)])
     ac = np.array([-math.sin(ang), math.cos(ang)])
     c0 = np.array([cx, cz])
@@ -86,7 +79,6 @@ def pergola_parts(cx, cz, ang, width=3.0, depth=2.2, height=2.8, post=0.16):
 
 
 def pergolas_mesh(placements, **kw):
-    """Return ((verts, idx), collision boxes) for all pergolas (x, z, walkway angle)."""
     parts, boxes = [], []
     for cx, cz, ang in placements:
         p, b = pergola_parts(cx, cz, ang, **kw)

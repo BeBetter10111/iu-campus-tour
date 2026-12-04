@@ -1,5 +1,3 @@
-"""Fences: low parking-lot fences and the campus perimeter fence (meshes + collision boxes)."""
-
 import numpy as np
 
 from graphics.extrude import nearest_edge, ring_edges, solid_pieces
@@ -21,7 +19,6 @@ GATE_PILLAR_EXTRA = 0.3
 
 
 def oriented_box(cx, cz, y0, y1, length, width, ang):
-    """Build a box centred at (cx, cz), spanning y0..y1, rotated `ang` around Y."""
     c, s = np.cos(ang), np.sin(ang)
     ax, az = c, s
     bx, bz = -s, c
@@ -48,7 +45,6 @@ def oriented_box(cx, cz, y0, y1, length, width, ang):
 
 
 def _snap_gates(edges, gates, max_dist=GATE_SNAP_MAX):
-    """Snap each gate to the nearest ring edge. Returns (gaps per edge, report)."""
     gaps = {i: [] for i in range(len(edges))}
     report = []
     for g in gates or []:
@@ -64,7 +60,6 @@ def _snap_gates(edges, gates, max_dist=GATE_SNAP_MAX):
 
 
 def _boxes_along(p0, d, a, seg, height, pad):
-    """Collision boxes covering wall piece [a, a+seg] of an edge, in ~3 m chunks."""
     boxes = []
     m = max(int(np.ceil(seg / 3.0)), 1)
     for j in range(m):
@@ -75,9 +70,6 @@ def _boxes_along(p0, d, a, seg, height, pad):
 
 
 def fence_for_polygon(ring, gates=None, height=FENCE_HEIGHT):
-    """Low fence (two rails on posts) around a polygon with gate openings.
-
-    Returns ((verts, idx), collision boxes, gate report)."""
     edges = ring_edges(ring)
     gaps, report = _snap_gates(edges, gates)
     parts, boxes = [], []
@@ -97,7 +89,6 @@ def fence_for_polygon(ring, gates=None, height=FENCE_HEIGHT):
 
 
 def gates_from_roads(ring, roads, styles, extra_width=1.5, min_width=3.0, kinds=None):
-    """Find places where roads cross the ring and return gate dicts sized to the road."""
     edges = ring_edges(ring)
     gates = []
     for r in roads:
@@ -124,11 +115,6 @@ def gates_from_roads(ring, roads, styles, extra_width=1.5, min_width=3.0, kinds=
 
 
 def perimeter_fence(ring, gates=None, height=PERIMETER_HEIGHT):
-    """Build a campus boundary fence.
-
-    Returns ``(solid_mesh, bars_mesh), collider_boxes, report`` where ``solid`` is the plinth and
-    pillars (stone texture) and ``bars`` the rails and pickets (metal texture).
-    """
     edges = ring_edges(ring)
     gaps, report = _snap_gates(edges, gates)
     solid, bars, boxes = [], [], []

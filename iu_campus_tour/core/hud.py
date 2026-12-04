@@ -7,18 +7,11 @@ COMPASS_NAMES = ("N", "NE", "E", "SE", "S", "SW", "W", "NW")
 
 
 def compass_text(front):
-    """Return (name, bearing_degrees). Map axes: +x = East, -z = North."""
     bearing = math.degrees(math.atan2(float(front[0]), -float(front[2]))) % 360.0
     return COMPASS_NAMES[int((bearing + 22.5) // 45) % 8], bearing
 
 
 def stop_status(stops, progress, current=None):
-    """Return (current_name, next_name) for tour progress in [0, 1]; None if no stops.
-
-    stops: list of (name, fraction_of_route). The route is a loop, so the stop after
-    the last one is the first. ``current``: index of the stop the tour is halted at, if
-    known (avoids rounding errors when progress lands exactly on a stop).
-    """
     if not stops:
         return None
     if current is None or not 0 <= current < len(stops):
@@ -30,7 +23,6 @@ def stop_status(stops, progress, current=None):
 
 
 def wrap_lines(lines, width=64):
-    """Wrap each text line to at most ``width`` characters (empty lines are kept)."""
     out = []
     for line in lines:
         out += textwrap.wrap(str(line), width) or [""]
@@ -38,7 +30,6 @@ def wrap_lines(lines, width=64):
 
 
 class CachedText:
-    """Holds one text texture and rebuilds it only when its content changes."""
 
     def __init__(self, overlay):
         self.overlay = overlay
@@ -56,7 +47,6 @@ class CachedText:
 
 
 class Toast:
-    """Short feedback message ("Shadows: OFF") that fades out."""
 
     FADE = 0.4
 
@@ -83,13 +73,13 @@ class Toast:
 
 
 class MenuUI:
-    """Vertical list of buttons selectable by keyboard (Up/Down/Enter) or mouse."""
 
     def __init__(self, overlay):
         self.overlay = overlay
         self.items = []
         self.selected = 0
         self.rects = []
+        self.footer = ""
         self._title = CachedText(overlay)
         self._footer = CachedText(overlay)
         self._buttons = []
@@ -109,7 +99,6 @@ class MenuUI:
         return self.items[self.selected][0] if self.items else None
 
     def hit(self, x, y):
-        """Return the index of the button under pixel (x, y), or None."""
         for i, (rx, ry, rw, rh) in enumerate(self.rects):
             if rx <= x <= rx + rw and ry <= y <= ry + rh:
                 return i
@@ -123,9 +112,9 @@ class MenuUI:
     def draw(self, w, h):
         ov, gap = self.overlay, 14
         title = self._title.get(["IU CAMPUS VIRTUAL TOUR"],
-                                font_size=26, pad=22, align="center", min_size=(520, 0),
+                                font_size=24, pad=22, align="center", min_size=(520, 0),
                                 colors=((255, 255, 255), (200, 220, 255)))
-        footer = self._footer.get(["Mouse, or arrow keys + Enter"],
+        footer = self._footer.get([self.footer],
                                   title=False, font_size=18, pad=10, align="center",
                                   bg=(0, 0, 0, 0), colors=((230, 230, 230),))
         buttons = []

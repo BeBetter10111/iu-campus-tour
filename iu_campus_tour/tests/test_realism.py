@@ -1,4 +1,3 @@
-"""Night lighting, zebra crossings, tour yielding and traffic pre-checks."""
 import os
 import sys
 from types import SimpleNamespace

@@ -1,6 +1,6 @@
 # IU Campus Virtual Tour
 
-**Computer Graphics (IT024IU) – Final Project · Team CG10**
+**Computer Graphics – Final Project**
 Lê Hồ Chí Hải – ITCSIU24025 · International University, VNU-HCM
 
 A 3D virtual tour of the International University campus, written in Python with modern OpenGL 3.3
@@ -12,27 +12,36 @@ follow an automatic guided tour that moves along a Catmull-Rom spline, stops at 
 information about them. A day/night cycle moves the sun, which casts real-time shadows (shadow mapping),
 while cars and pedestrians move along the roads.
 
-## Submission contents
-* Source code, shaders (`assets/shaders/`), data and fonts (`assets/`), `requirements.txt`, this README
-* `report/` – final report (PDF + DOCX)
-* `slides/` – presentation (PPTX + PDF)
-* `screenshots/` – screenshots captured from the running application
-
 ## Requirements
-* Python 3.10 or newer (tested with Python 3.14 on Windows 11)
+* Python 3.10+
 * A GPU/driver that supports **OpenGL 3.3 core** (tested on AMD Radeon integrated graphics)
-* Python packages listed in `requirements.txt` (pygame-ce, PyOpenGL, NumPy, Pillow; pytest for tests)
+* Python packages listed in `requirements.txt`
 
 ## Installation and running
-```bash
+
+Open a terminal in the `iu_campus_tour` directory containing `main.py` and `requirements.txt`.
+For this Windows workspace, run `cd .\iu-campus-tour\iu_campus_tour` from the workspace root.
+
+### Windows PowerShell
+
+```powershell
 python -m venv .venv
-# Windows:          .venv\Scripts\activate
-# macOS / Linux:    source .venv/bin/activate
-pip install -r requirements.txt
-python main.py
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe main.py
 ```
-Run `main.py` from this folder. Start-up takes about 15–20 seconds because the campus
-(buildings, roads, sidewalks, 465 trees and the traffic) is generated from the OSM data.
+
+Once the dependencies are installed, run only the last command. In VS Code, open the workspace
+root and press **F5** with **Run IU Campus Tour** selected to use the same virtual environment.
+
+### macOS or Linux
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
+.venv/bin/python main.py
+```
+
+The campus is generated at startup. Allow about 20 seconds for the menu to appear.
 
 ## Controls
 
@@ -77,51 +86,3 @@ The day/night cycle runs automatically (one full day = 5 minutes).
 * **Building labels:** while the tour is walking, the building in front of the camera is named on
   screen with a one-line description.
 * **Compass and clock:** the current heading and time of day are shown in the top-right corner.
-
-## Graphics techniques
-| Technique | Where |
-|---|---|
-| Model / view / perspective projection matrices, first-person camera | `graphics/math3d.py`, `scene/camera.py` |
-| Catmull-Rom spline camera path with arc-length parameterisation | `scene/path.py`, `scene/tour.py` |
-| Polygon extrusion and ear-clipping triangulation of OSM footprints | `graphics/extrude.py`, `scene/osm_campus.py` |
-| Texture mapping (procedural brick, glass, grass, asphalt, paving), mipmaps, anisotropic filtering | `graphics/texture.py`, `graphics/procedural_textures.py` |
-| Cube-map skybox with sun disc, moon and dusk tint | `scene/skybox.py`, `assets/shaders/skybox.*` |
-| Phong and Blinn-Phong lighting with a directional sun/moon | `assets/shaders/phong.*`, `scene/light.py` |
-| Shadow mapping (4096² depth map, 3×3 PCF, normal-offset bias, texel snapping) | `graphics/shadow_map.py`, `assets/shaders/shadow.*` |
-| Time-based animation (frame-rate independent movement, day/night, traffic) | `core/timer.py`, `scene/traffic.py` |
-| AABB + wall-segment collision with sliding | `scene/collision.py` |
-| 2D text/HUD overlay rendered as textured quads | `core/ui.py`, `core/hud.py`, `assets/shaders/ui.*` |
-
-## Project structure
-```
-main.py              entry point
-config.py            all tunable settings (window, camera, sun, shadows, tour)
-core/                window, timer, main application loop, HUD / menu overlay
-graphics/            shaders, meshes, textures, shadow map, procedural geometry (buildings, trees, fences, signs)
-scene/               camera, light, skybox, OSM campus builder, collision, tour route, traffic
-assets/shaders/      GLSL shaders (phong, shadow, skybox, ui)
-assets/data/         OSM campus data, building overrides, landscape, places and tour info (JSON)
-assets/fonts/        DejaVu Sans fonts used for the HUD
-tools/fetch_osm.py   downloads fresh campus data from the OpenStreetMap Overpass API
-tests/               pytest unit tests (117 tests)
-```
-
-## Testing
-```bash
-python -m pytest
-```
-
-## Asset credits
-* **Map data:** © OpenStreetMap contributors, available under the Open Database License (ODbL) –
-  https://www.openstreetmap.org/copyright. Downloaded through the Overpass API (`tools/fetch_osm.py`)
-  and edited by hand in `assets/data/building_overrides.json` and `assets/data/landscape.json`.
-* **Fonts:** DejaVu Sans and DejaVu Sans Bold – DejaVu Fonts project, Bitstream Vera / DejaVu license
-  (see `assets/fonts/DEJAVU-LICENSE.txt`).
-* **Textures and sky:** generated procedurally in code (`graphics/procedural_textures.py`,
-  `graphics/texture.py`); no third-party image files are used. Real photos placed in
-  `assets/textures/` or `assets/skybox/` would replace them automatically.
-* **3D models:** all buildings, trees, cars, pedestrians, fences, benches and signs are built in code.
-  `assets/models/test.obj` is a small pyramid written for testing the OBJ loader.
-* **Building information** (`assets/data/places.json`): written by the author from the IU campus and
-  Google Maps.
-* **Libraries:** pygame-ce, PyOpenGL, NumPy, Pillow (see `requirements.txt`).

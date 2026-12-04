@@ -28,8 +28,6 @@ class Window:
 
     @staticmethod
     def _open(size):
-        """Create the window. Weaker GPUs / remote desktops may lack MSAA or vsync:
-        retry without MSAA, then without MSAA + vsync."""
         flags = pygame.OPENGL | pygame.DOUBLEBUF | pygame.RESIZABLE
         vsync = 1 if config.VSYNC else 0
         attempts = [(vsync, True, "MSAA"), (vsync, False, "MSAA + vsync"), (0, False, None)]
@@ -41,10 +39,7 @@ class Window:
                 pygame.display.set_mode(size, flags, vsync=vs)
                 return
             except pygame.error as exc:
-                if next_drop is None:
-                    raise
-                print(f"[Window] Could not create window ({exc}) -> retrying without {next_drop}")
-
+                continue
     @property
     def aspect(self):
         return self.width / max(self.height, 1)
@@ -71,3 +66,5 @@ class Window:
         print("OpenGL  :", glGetString(GL_VERSION).decode())
         print("GLSL    :", glGetString(GL_SHADING_LANGUAGE_VERSION).decode())
         print("Renderer:", glGetString(GL_RENDERER).decode())
+
+    

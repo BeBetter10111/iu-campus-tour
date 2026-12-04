@@ -30,7 +30,6 @@ class FirstPersonCamera:
         self._update_vectors()
 
     def _move(self, keys, dt, flying):
-        """Movement for one frame from WASD; when `flying`, also up/down and faster."""
         speed = config.RUN_SPEED if keys[pygame.K_LSHIFT] else config.WALK_SPEED
         forward = self.front if self.fly_mode else m3d.normalize([self.front[0], 0.0, self.front[2]])
         move = np.zeros(3, dtype=np.float32)
@@ -52,14 +51,8 @@ class FirstPersonCamera:
         return move / length * speed * dt if length > 0 else move
 
     def get_move_delta(self, keys, dt):
-        """Desired displacement this frame (collision is applied by the caller)."""
         return self._move(keys, dt, flying=self.fly_mode)
 
-    def process_keyboard(self, keys, dt):
-        """Move directly without collision, staying at eye height unless flying."""
-        self.position += self._move(keys, dt, flying=False)
-        if not self.fly_mode:
-            self.position[1] = config.EYE_HEIGHT
 
     def get_view_matrix(self):
         return m3d.look_at(self.position, self.position + self.front, WORLD_UP)

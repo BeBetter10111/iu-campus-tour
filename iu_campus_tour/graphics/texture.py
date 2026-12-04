@@ -81,7 +81,6 @@ class Cubemap:
 
     @classmethod
     def load_or_procedural(cls, folder):
-        """Load the six <face>.jpg/.png images from `folder`, or fall back to a gradient sky."""
         faces = []
         for name in cls.FACE_NAMES:
             path = next((p for p in (folder / f"{name}.jpg", folder / f"{name}.png") if p.exists()), None)

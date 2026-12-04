@@ -2,7 +2,6 @@ import time
 
 
 class Timer:
-    """Frame timer: clamped delta time plus an FPS counter refreshed every `fps_interval` s."""
 
     def __init__(self, max_dt=0.1, fps_interval=0.5):
         self.max_dt = max_dt
@@ -16,7 +15,6 @@ class Timer:
         self._frames = 0
 
     def tick(self, fps_cap=0):
-        """Wait if needed to respect `fps_cap` (0 = unlimited), then return this frame's dt."""
         if fps_cap > 0:
             wait = 1.0 / fps_cap - (time.perf_counter() - self._last)
             if wait > 0:

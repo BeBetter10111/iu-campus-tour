@@ -1,5 +1,3 @@
-"""Skybox that surrounds and follows the camera."""
-
 from OpenGL.GL import (glDepthFunc, glDisable, glEnable,
                        GL_LEQUAL, GL_LESS, GL_CULL_FACE)
 

@@ -9,7 +9,6 @@ from OpenGL.GL import (
 
 
 class Mesh:
-    """Indexed triangle mesh on the GPU; vertex rows are [x, y, z, nx, ny, nz, u, v]."""
 
     def __init__(self, vertices, indices):
         vertices = np.ascontiguousarray(vertices, dtype=np.float32).reshape(-1, 8)
@@ -53,7 +52,6 @@ _BOX_FACES = [
 
 
 def create_box(size=(1.0, 1.0, 1.0), tex_size=1.0):
-    """Axis-aligned box centred at the origin; one texture repeat per `tex_size` metres."""
     size = np.asarray(size, dtype=np.float32)
     corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
     uvs = ((0, 0), (1, 0), (1, 1), (0, 1))
@@ -68,7 +66,3 @@ def create_box(size=(1.0, 1.0, 1.0), tex_size=1.0):
         base = i * 4
         idx += [base, base + 1, base + 2, base, base + 2, base + 3]
     return Mesh(np.array(verts, dtype=np.float32), np.array(idx, dtype=np.uint32))
-
-
-def create_cube():
-    return create_box()

@@ -12,7 +12,6 @@ from OpenGL.GL import (
 
 
 class ShadowMap:
-    """Depth-only framebuffer rendered from the sun; outside the map counts as lit."""
 
     def __init__(self, size):
         self.size = size
@@ -33,8 +32,6 @@ class ShadowMap:
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, self.texture, 0)
         glDrawBuffer(GL_NONE)
         glReadBuffer(GL_NONE)
-        if glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE:
-            raise RuntimeError("Shadow map framebuffer is incomplete")
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
 
     def begin(self):

@@ -2,7 +2,6 @@ import numpy as np
 
 
 class CatmullRomPath:
-    """Catmull-Rom spline through waypoints, with arc-length lookup for constant speed."""
 
     def __init__(self, waypoints, closed=True, samples_per_segment=50):
         if len(waypoints) < 2:
@@ -13,7 +12,6 @@ class CatmullRomPath:
         self._build_length_table(samples_per_segment)
 
     def _control_points(self, i):
-        """P0..P3 for segment i: wrap around when closed, clamp to the ends when open."""
         n = len(self.points)
         wrap = (lambda k: k % n) if self.closed else (lambda k: min(max(k, 0), n - 1))
         return tuple(self.points[wrap(k)] for k in (i - 1, i, i + 1, i + 2))
@@ -36,7 +34,6 @@ class CatmullRomPath:
         )
 
     def _build_length_table(self, k):
-        """Sample k points per segment to map arc length <-> spline parameter u."""
         k = max(1, int(k))
         self.u_samples = np.linspace(0.0, self.n_segments, self.n_segments * k + 1)
         pts = np.array([self.point_at_u(u) for u in self.u_samples], dtype=np.float32)

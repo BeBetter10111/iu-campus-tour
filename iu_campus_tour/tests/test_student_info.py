@@ -63,7 +63,7 @@ def test_pause_freezes_the_stop_countdown():
 
 def test_zero_dwell_disables_stops():
     tour, cam = make_tour([0.0, 20.0], dwell=0.0)
-    tour.speed = 3.0  # slow enough not to lap the 160 m test loop (s wraps) in 15 s
+    tour.speed = 3.0
     run(tour, cam, 15.0)
     assert not tour.at_stop and tour.s > 25.0
 

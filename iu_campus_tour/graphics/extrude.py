@@ -1,8 +1,3 @@
-"""Turn 2D building footprints (x-z plane) into wall/roof meshes.
-
-Every vertex row is [x, y, z, nx, ny, nz, u, v].
-"""
-
 import numpy as np
 
 EPS = 1e-9
@@ -11,17 +6,14 @@ DOOR_HEIGHT = 2.7
 DOOR_MIN_PIECE = 0.15
 
 
-# --------------------------------------------------------------------------- polygon helpers
 
 def signed_area(poly):
-    """Return the signed polygon area in the x-z plane."""
     p = np.asarray(poly, dtype=np.float64)
     q = np.roll(p, -1, axis=0)
     return 0.5 * float(np.sum(p[:, 0] * q[:, 1] - q[:, 0] * p[:, 1]))
 
 
 def dedupe(points, tol):
-    """Drop consecutive points closer than `tol`."""
     pts = []
     for p in np.asarray(points, dtype=np.float64):
         if not pts or np.hypot(*(p - pts[-1])) >= tol:
@@ -30,7 +22,6 @@ def dedupe(points, tol):
 
 
 def clean_ring(poly, tol=0.02):
-    """Remove duplicate points, including a repeated closing point."""
     pts = dedupe(poly, tol)
     if len(pts) > 1 and np.hypot(*(pts[0] - pts[-1])) < tol:
         pts = pts[:-1]
@@ -38,7 +29,6 @@ def clean_ring(poly, tol=0.02):
 
 
 def _cross(a, b, c):
-    """Return the 2D cross product of vectors b-a and c-a."""
     return (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0])
 
 
@@ -47,7 +37,6 @@ def _in_triangle(p, a, b, c, eps=1e-9):
 
 
 def triangulate(poly):
-    """Triangulate a simple polygon with ear clipping. Returns (triangles, forced_ears)."""
     p = np.asarray(poly, dtype=np.float64)
     if len(p) < 3:
         return [], 0
@@ -68,7 +57,7 @@ def triangulate(poly):
     tris, forced = [], 0
     while len(idx) > 3:
         ear = next((k for k in range(len(idx)) if is_ear(k)), None)
-        if ear is None:  # degenerate outline: clip the most convex corner anyway
+        if ear is None:
             forced += 1
             ear = max(range(len(idx)), key=lambda k: _cross(*(p[i] for i in corner(k))))
         tris.append(corner(ear))
@@ -78,17 +67,12 @@ def triangulate(poly):
 
 
 def side_of_normal(nx, nz):
-    """Map an outward normal to a cardinal wall side."""
     if abs(nx) >= abs(nz):
         return "E" if nx > 0 else "W"
     return "S" if nz > 0 else "N"
 
 
 def ring_edges(ring, keep_short=False):
-    """Edges of a closed ring as (p0, p1, length, direction, normal).
-
-    Edges shorter than 1 mm are dropped, or kept as None when `keep_short`
-    is set (so edge indices still match vertex indices)."""
     ring = np.asarray(ring, dtype=np.float64)
     edges = []
     for i in range(len(ring)):
@@ -104,7 +88,6 @@ def ring_edges(ring, keep_short=False):
 
 
 def nearest_edge(at, edges):
-    """Return (distance, edge index, distance along edge) of the edge closest to `at`, or None."""
     best = None
     for i, e in enumerate(edges):
         if e is None:
@@ -118,7 +101,6 @@ def nearest_edge(at, edges):
 
 
 def solid_pieces(gaps, length, tol):
-    """Return the [a, b] intervals of 0..length not covered by `gaps`."""
     pieces, cur = [], 0.0
     for a, b in sorted(gaps):
         if a > cur + tol:
@@ -140,16 +122,13 @@ def _merge_gaps(gaps):
 
 
 def _clockwise(ring, strict=True):
-    """Return the ring in clockwise order (negative signed area)."""
     ring = np.asarray(ring, dtype=np.float64)
     area = signed_area(ring)
     return ring[::-1] if (area > 0 if strict else area >= 0) else ring
 
 
-# --------------------------------------------------------------------------- mesh pieces
 
 def _quad(v, idx, p0, p1, y0, y1, n, u0, u1, v0, v1, interior=False):
-    """Append a vertical quad; `interior` flips it to face the opposite way."""
     start = len(v)
     if interior:
         nx, nz = -n[0], -n[1]
@@ -163,7 +142,6 @@ def _quad(v, idx, p0, p1, y0, y1, n, u0, u1, v0, v1, interior=False):
 
 
 def _flat(ring, tris, y, tile, up=True):
-    """Horizontal polygon at height y facing up (+Y) or down (-Y)."""
     ny = 1 if up else -1
     verts = np.array([[x, y, z, 0, ny, 0, x / tile, z / tile] for x, z in ring], np.float32)
     idx = [k for i0, i1, i2 in tris for k in ((i0, i2, i1) if up else (i0, i1, i2))]
@@ -171,19 +149,16 @@ def _flat(ring, tris, y, tile, up=True):
 
 
 def flat_polygon(ring, y, tile, up=True):
-    """Triangulated horizontal polygon."""
     ring = np.asarray(ring, dtype=np.float64)
     tris, _ = triangulate(ring)
     return _flat(ring, tris, y, tile, up)
 
 
-# --------------------------------------------------------------------------- recessed windows
 
 WINDOW_EDGE_MARGIN = 0.05
 
 
 def _face(v, idx, corners, n, uvs):
-    """Append a planar quad, ordering the corners so its winding faces along normal n."""
     c = np.asarray(corners, dtype=np.float64)
     n = np.asarray(n, dtype=np.float64)
     if float(np.cross(c[1] - c[0], c[2] - c[0]) @ n) < 0:
@@ -195,7 +170,6 @@ def _face(v, idx, corners, n, uvs):
 
 
 def _window_rows(a, b, y0, y1, s_off, tile_w, floor_h, layout):
-    """Painted windows lying wholly inside wall piece [a, b] x [y0, y1], as rows (ya, yb, [(sa, sb)])."""
     w, h, m = layout["w"], layout["h"], WINDOW_EDGE_MARGIN
     rows = []
     for j in range(int(np.floor(y0 / floor_h)) - 1, int(np.ceil(y1 / floor_h)) + 1):
@@ -214,11 +188,6 @@ def _window_rows(a, b, y0, y1, s_off, tile_w, floor_h, layout):
 
 
 def _wall_piece(groups, kind, p0, d, nrm, a, b, y0, y1, s_off, tile_w, floor_h, layout):
-    """Wall piece [a, b] x [y0, y1] along an edge, with each painted window cut as a box-shaped recess.
-
-    The wall keeps the usual UV mapping (u = s / tile_w, v = y / floor_h). Every window becomes a
-    rectangular opening whose back face, pushed `depth` into the wall, shows the painted frame and
-    glass, closed by four reveal faces: left/right jambs, lintel soffit and sill."""
     p0, d = np.asarray(p0, np.float64), np.asarray(d, np.float64)
     n = np.array([nrm[0], 0.0, nrm[1]])
     along, up = np.array([d[0], 0.0, d[1]]), np.array([0.0, 1.0, 0.0])
@@ -247,12 +216,12 @@ def _wall_piece(groups, kind, p0, d, nrm, a, b, y0, y1, s_off, tile_w, floor_h, 
     inner = -n * depth
     cur_y = y0
     for ya, yb, cols in rows:
-        rect(a, b, cur_y, ya)                            # wall strip below the window row
+        rect(a, b, cur_y, ya)
         cur_s = a
         for sa, sb in cols:
-            rect(cur_s, sa, ya, yb)                      # pier between windows
+            rect(cur_s, sa, ya, yb)
             cur_s = sb
-            rect(sa, sb, ya, yb, inset=depth)            # back of the recess: painted frame + glass
+            rect(sa, sb, ya, yb, inset=depth)
             bl, br, tr, tl = P(sa, ya), P(sb, ya), P(sb, yb), P(sa, yb)
             hh, ww = yb - ya, sb - sa
             _face(rv, ri, [bl, bl + inner, tl + inner, tl], along, [(0, 0), (depth, 0), (depth, hh), (0, hh)])
@@ -261,29 +230,29 @@ def _wall_piece(groups, kind, p0, d, nrm, a, b, y0, y1, s_off, tile_w, floor_h, 
             _face(rv, ri, [bl, br, br + inner, bl + inner], up, [(0, 0), (ww, 0), (ww, depth), (0, depth)])
         rect(cur_s, b, ya, yb)
         cur_y = yb
-    rect(a, b, cur_y, y1)                                # wall strip above the last row
+    rect(a, b, cur_y, y1)
 
 
 def _arrays(groups):
     return {k: (np.array(v, np.float32), np.array(i, np.uint32)) for k, (v, i) in groups.items()}
 
 
-def build_walls(outer, holes, height, tile_w, floor_h, kind_of_side=None, default_kind="main", base=0.0,
-                recess=None):
-    """Build wall meshes from base to height, grouped by facade kind.
+def _edge_kind(kind_of_edge, kind_of_side, default_kind, p0, p1, n):
+    kind = kind_of_edge(p0, p1, n) if kind_of_edge else None
+    return kind or (kind_of_side or {}).get(side_of_normal(*n), default_kind)
 
-    `recess`: optional callable kind -> window layout (or None). When given, painted windows are
-    cut into the wall as rectangular box recesses instead of staying flat."""
+
+def build_walls(outer, holes, height, tile_w, floor_h, kind_of_side=None, default_kind="main", base=0.0,
+                recess=None, kind_of_edge=None):
     groups = {}
 
     def add_ring(ring, is_outer):
         ring = np.asarray(ring, dtype=np.float64)
-        # Outer rings are walked clockwise and holes counter-clockwise so normals point outward.
         if (signed_area(ring) < 0) != is_outer:
             ring = ring[::-1]
         s = 0.0
         for p0, p1, L, _, n in ring_edges(ring):
-            kind = (kind_of_side or {}).get(side_of_normal(*n), default_kind)
+            kind = _edge_kind(kind_of_edge, kind_of_side, default_kind, p0, p1, n)
             layout = recess(kind) if recess else None
             if layout:
                 _wall_piece(groups, kind, p0, (p1 - p0) / L, n, 0.0, L, base, height, s, tile_w, floor_h, layout)
@@ -299,7 +268,6 @@ def build_walls(outer, holes, height, tile_w, floor_h, kind_of_side=None, defaul
 
 
 def build_roof(outer, height, tile=6.0, both_faces=False):
-    """Build a triangulated flat roof. Returns (verts, idx, forced_ears)."""
     outer = np.asarray(outer, dtype=np.float64)
     tris, forced = triangulate(outer)
     v, i = _flat(outer, tris, height, tile, up=True)
@@ -310,12 +278,10 @@ def build_roof(outer, height, tile=6.0, both_faces=False):
 
 
 def build_underside(outer, base, tile=6.0):
-    """Build the downward-facing underside of a raised structure."""
     return flat_polygon(outer, base, tile, up=False)
 
 
 def _run_extent(edges, i, cos_tol=0.9986):
-    """Length of straight wall continuing before and after edge i (for stair widths)."""
     n = len(edges)
 
     def walk(step):
@@ -332,7 +298,6 @@ def _run_extent(edges, i, cos_tol=0.9986):
 
 
 def _snap_doors(edges, doors):
-    """Place each requested door on its nearest wall edge. Returns (gaps per edge, report)."""
     gaps = {i: [] for i in range(len(edges))}
     report = []
     for door in doors or []:
@@ -358,11 +323,7 @@ def _snap_doors(edges, doors):
 
 
 def build_walls_ground(outer, height, tile_w, floor_h, default_kind, ground_kind, kind_of_side=None,
-                       doors=None, door_h=DOOR_HEIGHT, interior=False, recess=None):
-    """Build walls with a separate ground floor band and door openings.
-
-    With `interior`, also builds inward-facing walls, floor and ceiling of the
-    ground floor plus the solid wall segments used for collision."""
+                       doors=None, door_h=DOOR_HEIGHT, interior=False, recess=None, kind_of_edge=None):
     ring = _clockwise(outer)
     edges = ring_edges(ring, keep_short=True)
     gaps, report = _snap_doors(edges, doors)
@@ -378,7 +339,6 @@ def build_walls_ground(outer, height, tile_w, floor_h, default_kind, ground_kind
         if interior:
             _quad(iv, ii, *args, True)
 
-    # Recess boxes would poke into a walkable ground floor, so that band stays flat when `interior`.
     g_layout = recess(ground_kind) if (recess and not interior) else None
     s_cum = 0.0
     for i, e in enumerate(edges):
@@ -387,18 +347,18 @@ def build_walls_ground(outer, height, tile_w, floor_h, default_kind, ground_kind
         p0, p1, L, d, nrm = e
         gs = _merge_gaps(gaps[i])
         walls.setdefault(ground_kind, ([], []))
-        for a, b in solid_pieces(gs, L, 1e-6):          # wall between doors
+        for a, b in solid_pieces(gs, L, 1e-6):
             pa, pb = p0 + d * a, p0 + d * b
             if g_layout:
                 _wall_piece(walls, ground_kind, p0, d, nrm, a, b, 0.0, band_top, s_cum, tile_w, floor_h, g_layout)
             else:
                 ground_quad(pa, pb, 0.0, (s_cum + a) / tile_w, (s_cum + b) / tile_w, nrm)
             solid.append([pa[0], pa[1], pb[0], pb[1]])
-        if door_h < band_top - 0.05:                     # lintel above each door
+        if door_h < band_top - 0.05:
             for a, b in gs:
                 ground_quad(p0 + d * a, p0 + d * b, door_h, (s_cum + a) / tile_w, (s_cum + b) / tile_w, nrm)
-        if has_upper:                                    # upper floors
-            kind_up = (kind_of_side or {}).get(side_of_normal(*nrm), default_kind)
+        if has_upper:
+            kind_up = _edge_kind(kind_of_edge, kind_of_side, default_kind, p0, p1, nrm)
             up_layout = recess(kind_up) if recess else None
             if up_layout:
                 _wall_piece(walls, kind_up, p0, d, nrm, 0.0, L, band_top, height, s_cum, tile_w, floor_h, up_layout)
@@ -419,7 +379,6 @@ def build_walls_ground(outer, height, tile_w, floor_h, default_kind, ground_kind
 
 
 def _plinth_walls(outer, lift, tile_w, floor_h):
-    """Build a solid plinth wall from the ground up to the lifted ground floor."""
     v, idx, s = [], [], 0.0
     for p0, p1, L, _, n in ring_edges(_clockwise(outer)):
         _quad(v, idx, p0, p1, 0.0, lift, n, s / tile_w, (s + L) / tile_w, 0.0, lift / floor_h)
@@ -435,8 +394,8 @@ def _raised(mesh, dy):
 
 def extrude_arrays(outer, holes, height, tile_w=10.8, floor_h=3.6, roof_tile=6.0,
                    kind_of_side=None, default_kind="main", roof_only=False, base=0.0,
-                   ground_kind=None, doors=None, enterable=False, lift=0.0, plinth=None, recess=None):
-    """Build complete building geometry as NumPy arrays."""
+                   ground_kind=None, doors=None, enterable=False, lift=0.0, plinth=None, recess=None,
+                   kind_of_edge=None):
     outer = clean_ring(outer)
     holes = [clean_ring(h) for h in (holes or []) if len(h) >= 3]
     if len(outer) < 3:
@@ -447,12 +406,13 @@ def extrude_arrays(outer, holes, height, tile_w=10.8, floor_h=3.6, roof_tile=6.0
         walls = {}
     elif (ground_kind or doors or enterable) and base == 0:
         g = build_walls_ground(outer, height, tile_w, floor_h, default_kind, ground_kind or default_kind,
-                               kind_of_side, doors, interior=enterable, recess=recess)
+                               kind_of_side, doors, interior=enterable, recess=recess,
+                               kind_of_edge=kind_of_edge)
         walls = g["walls"]
         extra = {k: g[k] for k in extra}
     else:
         walls = build_walls(outer, holes, height, tile_w, floor_h, kind_of_side, default_kind, base=base,
-                            recess=recess)
+                            recess=recess, kind_of_edge=kind_of_edge)
 
     rv, ri, forced = build_roof(outer, height, roof_tile, both_faces=roof_only)
     bottom = build_underside(outer, base, roof_tile) if (base > 0 and not roof_only) else None
@@ -460,7 +420,6 @@ def extrude_arrays(outer, holes, height, tile_w=10.8, floor_h=3.6, roof_tile=6.0
            "holes_ignored": bool(holes), "lift": float(lift), **extra}
 
     if lift:
-        # Raise all geometry (texture UVs unchanged) and optionally fill the gap with a plinth.
         res["walls"] = {k: _raised(m, lift) for k, m in res["walls"].items()}
         res["roof"] = _raised(res["roof"], lift)
         if res["bottom"] is not None:

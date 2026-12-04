@@ -1,5 +1,3 @@
-"""4x4 matrix helpers (row-major, column vectors; uploaded with transpose=GL_TRUE)."""
-
 import numpy as np
 
 F32 = np.float32
@@ -33,27 +31,6 @@ def rotate_y(angle):
     m = np.identity(4, dtype=F32)
     m[0, 0], m[0, 2] = c, s
     m[2, 0], m[2, 2] = -s, c
-    return m
-
-
-def rotate_z(angle):
-    c, s = np.cos(angle), np.sin(angle)
-    m = np.identity(4, dtype=F32)
-    m[0, 0], m[0, 1] = c, -s
-    m[1, 0], m[1, 1] = s, c
-    return m
-
-
-def rotate(axis, angle):
-    x, y, z = normalize(axis)
-    c, s = np.cos(angle), np.sin(angle)
-    t = 1.0 - c
-    m = np.identity(4, dtype=F32)
-    m[:3, :3] = [
-        [t*x*x + c,   t*x*y - s*z, t*x*z + s*y],
-        [t*x*y + s*z, t*y*y + c,   t*y*z - s*x],
-        [t*x*z - s*y, t*y*z + s*x, t*z*z + c],
-    ]
     return m
 
 

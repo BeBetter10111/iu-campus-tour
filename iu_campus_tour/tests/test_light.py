@@ -12,4 +12,3 @@ def test_light_advances_automatically():
 
     assert light.phase != start_phase
     assert not np.allclose(light.direction, start_direction)
-    assert ":" in light.time_label

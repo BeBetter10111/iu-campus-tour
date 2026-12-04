@@ -5,7 +5,6 @@ from graphics import math3d as m3d
 
 
 class SceneObject:
-    """Static mesh with a texture and a fixed model matrix."""
 
     def __init__(self, mesh, texture, position=(0, 0, 0), rotation_y=0.0, scale=(1, 1, 1),
                  specular=0.1, shininess=32.0, cast_shadow=True, collidable=True):
@@ -31,8 +30,6 @@ class SceneObject:
 
 
 class DynamicObject:
-    """Moving prop (car, pedestrian). Not part of ``Scene.objects`` so static
-    collision/sorting is untouched; drawn and shadowed every frame."""
 
     def __init__(self, mesh, texture, specular=0.1, shininess=32.0, cast_shadow=True):
         self.mesh, self.texture = mesh, texture
@@ -64,7 +61,6 @@ class Scene:
         return obj
 
     def update_dynamic(self, dt, player_xz=None):
-        """Advance the traffic and move each car / pedestrian mesh to its agent."""
         if self.traffic is None:
             return
         self.traffic.update(dt, player_xz)
@@ -79,14 +75,12 @@ class Scene:
                    max_dist=getattr(config, "DYNAMIC_DRAW_DISTANCE", None))
 
     def draw_depth(self, shader, eye=None):
-        """Shadow pass: only objects that cast shadows."""
         self._draw(shader, self.objects, depth=True)
         self._draw(shader, self.dynamic, depth=True, eye=eye,
                    max_dist=getattr(config, "DYNAMIC_SHADOW_DISTANCE", None))
 
     @staticmethod
     def _draw(shader, objects, depth, eye=None, max_dist=None):
-        """Draw objects; with ``eye`` and ``max_dist`` given, skip those farther away (XZ)."""
         last_texture = None
         cull = eye is not None and max_dist
         if cull:

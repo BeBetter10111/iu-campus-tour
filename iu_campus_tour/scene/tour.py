@@ -14,12 +14,8 @@ SIDESTEP_GAP = {False: 0.35, True: 0.6}
 
 
 class TourController:
-    """Walks the camera along the tour path at ``speed``, letting cars and pedestrians pass."""
 
     def __init__(self, path, height_fn=None, clear_fn=None, stops=None, dwell_seconds=None, stop_looks=None):
-        """stops: distances along the path (m) where the tour halts for ``dwell_seconds``
-        (default config.TOUR_STOP_SECONDS; 0 disables halting). stop_looks: optional (x, z)
-        per stop that the camera turns to while halted (None = keep looking ahead)."""
         self.path = path
         total = max(float(path.total_length), 1e-9)
         self.stops = [float(s) % total for s in (stops or [])]
@@ -71,12 +67,10 @@ class TourController:
         self.s, self.velocity = self.stops[i], 0.0
 
     def skip_stop(self):
-        """Leave the current stop now (ENTER)."""
         if self.at_stop:
             self.at_stop, self.dwell_remaining = False, 0.0
 
     def _crossed_stop(self, s_old, s_new):
-        """Index of the first stop in (s_old, s_new], also across the loop seam; else None."""
         if not self._stops_enabled() or s_new <= s_old:
             return None
         total = self.path.total_length
@@ -95,13 +89,11 @@ class TourController:
         return min(((st - s) % total) or total for st in self.stops)
 
     def _look_target(self):
-        """(x, z) to face while halted at a stop, or None."""
         if self.at_stop and self.stop_index is not None:
             return self.stop_looks[self.stop_index]
         return None
 
     def _frame(self):
-        """Path point, unit tangent (tx, tz) and unit side normal (nx, nz) at the current ``s``."""
         here = self.path.point_at_distance(self.s)
         ahead = self.path.point_at_distance(self.s + 1.0) - here
         tx, tz = float(ahead[0]), float(ahead[2])
@@ -112,7 +104,6 @@ class TourController:
         return here, (tx, tz), (-tz, tx)
 
     def _local(self, obstacles):
-        """Obstacles in the path frame: arrays fwd, lat (from the path centre line), r, is_car."""
         here, t, n = self._frame()
         if t is None or obstacles is None or len(obstacles) == 0:
             return None
@@ -121,7 +112,6 @@ class TourController:
         return dx * t[0] + dz * t[1], dx * n[0] + dz * n[1], r, r >= CAR_RADIUS_MIN
 
     def _blocker(self, local):
-        """Index of the nearest obstacle standing in front of the camera (at its current offset)."""
         if local is None:
             return None
         fwd, lat, r, car = local
@@ -133,7 +123,6 @@ class TourController:
         return int(idx[np.argmin(fwd[idx])])
 
     def _is_clear(self, offset):
-        """Can the camera stand at ``offset`` beside the path (now and 2 m further on)?"""
         if abs(offset) > SIDESTEP_MAX:
             return False
         if self.clear_fn is None:
@@ -152,7 +141,6 @@ class TourController:
         return True
 
     def _sidestep_for(self, local, i):
-        """Offset that puts the camera beside obstacle ``i`` (closest side first), or None."""
         fwd, lat, r, car = local
         gap = float(r[i]) + config.PLAYER_RADIUS + SIDESTEP_GAP[bool(car[i])]
         options = sorted((float(lat[i]) - gap, float(lat[i]) + gap), key=abs)
@@ -163,7 +151,6 @@ class TourController:
         return None
 
     def _path_free(self, local):
-        """True if nobody is between the current offset and the path, close by."""
         if local is None:
             return True
         fwd, lat, r, _ = local
@@ -172,7 +159,6 @@ class TourController:
         return not np.any(band & (np.abs(fwd) < 6.0 + r))
 
     def _target_speed(self, obstacles, dt):
-        """Walking speed wanted this frame; steps aside or waits for cars / pedestrians ahead."""
         target = self.speed
         self.waiting = False
         local = self._local(obstacles)
@@ -196,8 +182,6 @@ class TourController:
         return target
 
     def update(self, camera, dt, obstacles=None):
-        """Advance along the path. ``obstacles`` = (n, >=3) array of x, z, radius circles
-        (moving cars / pedestrians) the tour should not walk through."""
         if not self.paused:
             if self.at_stop:
                 self.dwell_remaining = max(0.0, self.dwell_remaining - dt)
@@ -247,6 +231,5 @@ class TourController:
             self.s %= self.path.total_length
 
     def progress(self):
-        """Return tour progress from 0 to 1."""
         s = self.s % self.path.total_length if self.path.closed else self.s
         return min(max(s / self.path.total_length, 0.0), 1.0)

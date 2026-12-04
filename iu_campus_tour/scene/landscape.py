@@ -1,5 +1,3 @@
-"""Rule-based placement of trees and shrubs around the campus."""
-
 import numpy as np
 
 from graphics.extrude import signed_area
@@ -11,23 +9,17 @@ CANOPY = {"tree": 3.6, "small": 1.9, "shrub": 0.9, "palm": 3.3}
 CHUNK = 400
 
 
-def load_landscape(path):
-    return load_json(path)
-
-
 def _segments(edges_list):
     return np.vstack(edges_list) if edges_list else np.zeros((0, 4))
 
 
 def _point_segment_dist(p, x0, z0, x1, z1):
-    """(len(p), n_segments) matrix of point-to-segment distances."""
     abx, abz = (x1 - x0)[None], (z1 - z0)[None]
     t = np.clip(((p[:, :1] - x0) * abx + (p[:, 1:] - z0) * abz) / np.maximum(abx ** 2 + abz ** 2, 1e-12), 0, 1)
     return np.sqrt((p[:, :1] - (x0 + t * abx)) ** 2 + (p[:, 1:] - (z0 + t * abz)) ** 2)
 
 
 def dist_points_segments(P, segs):
-    """Return the distance from each point to the nearest segment (in chunks to bound memory)."""
     P = np.asarray(P, float).reshape(-1, 2)
     if len(segs) == 0:
         return np.full(len(P), np.inf)
@@ -38,7 +30,6 @@ def dist_points_segments(P, segs):
 
 
 class Constraints:
-    """Where plants may not go: buildings, roads, parking, paving, the tour path, doors, spawn."""
 
     def __init__(self, building_edges, road_segs, parking_edges, doors, tour_pts, spawn_xz=None, paved_edges=()):
         self.building_edges = building_edges
@@ -81,7 +72,6 @@ class Constraints:
 
 
 class Placer:
-    """Greedy placement that keeps plants from overlapping each other."""
 
     def __init__(self, constraints, rng):
         self.c = constraints
@@ -101,7 +91,6 @@ class Placer:
         self.items.append((float(p[0]), float(p[1]), kind, source))
 
     def add(self, cands, kinds, source, limit, **clear):
-        """Add valid candidates until the requested limit is reached."""
         cands = np.asarray(cands, float).reshape(-1, 2)
         if len(cands) == 0 or limit <= 0:
             return 0
@@ -134,7 +123,6 @@ def _in_polygon_candidates(poly, n, rng):
 
 
 def road_side_points(roads, styles, spacing, bounds, hw_extra):
-    """Generate candidate points along both sides of roads."""
     x0, z0, x1, z1 = bounds
     out = []
     for r in roads:
@@ -162,7 +150,6 @@ def road_side_points(roads, styles, spacing, bounds, hw_extra):
 
 
 def generate_vegetation(spec, constraints, roads, road_styles, bounds, existing_trees=(), seed=None):
-    """Generate vegetation placements and source statistics."""
     seed = spec.get("seed", 42) if seed is None else seed
     rng = np.random.default_rng(seed)
     pl = Placer(constraints, rng)

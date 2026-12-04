@@ -17,16 +17,11 @@ def _smoothstep(e0, e1, x):
 
 
 def _dir(azimuth, elevation):
-    """Unit vector pointing towards a light at the given angles (degrees)."""
     az, el = np.radians(azimuth), np.radians(elevation)
     return m3d.normalize([np.cos(el) * np.cos(az), np.sin(el), np.cos(el) * np.sin(az)])
 
 
 class DirectionalLight:
-    """Sun (by day) or moon (by night) with a shadow frustum that follows the camera.
-
-    ``direction``/``azimuth``/``elevation`` describe the light that casts shadows;
-    ``sun_direction`` is the real sun (may be below the horizon), used by the sky."""
 
     def __init__(self):
         self.phase = float(getattr(config, "DAY_NIGHT_START_PHASE", 0.30)) % 1.0
@@ -46,28 +41,14 @@ class DirectionalLight:
         self._right = m3d.normalize(np.cross(f, WORLD_UP))
         self._up = np.cross(self._right, f)
 
-    def set_angles(self, azimuth, elevation):
-        """Move the sun; the shadow map is rebuilt on the next update()."""
-        self.azimuth = float(azimuth) % 360.0
-        self.elevation = float(np.clip(elevation, 5.0, 89.0))
-        self._update_direction()
-        self.sun_direction = self.direction.copy()
-        self._key = None
-
     def advance(self, dt):
-        """Move the day/night clock by ``dt`` seconds and update light direction and colours.
-
-        Day: the sun lights the scene (kept at least MIN_LIGHT_ELEVATION above the horizon so
-        shadows never stretch to infinity). Night: a dim bluish moon high in the opposite sky
-        takes over, so the campus stays readable instead of turning black; the swap happens
-        while both lights are faded out around sunset/sunrise, so there is no visible jump.
-        """
         if not self.paused:
             duration = max(1.0, float(getattr(config, "DAY_NIGHT_DURATION", 240.0)))
             self.phase = (self.phase + float(dt) / duration) % 1.0
 
         angle = 2.0 * np.pi * self.phase
-        sun_az = float(config.SUN_AZIMUTH + np.degrees(angle)) % 360.0
+        sun_bearing = np.degrees(angle)
+        sun_az = float(sun_bearing - 90.0) % 360.0
         sun_el = float(52.0 * np.sin(angle - 0.5 * np.pi) + 8.0)
         self.sun_elevation = sun_el
         self.sun_direction = _dir(sun_az, sun_el)
@@ -89,19 +70,12 @@ class DirectionalLight:
         self.ambient = (NIGHT_AMBIENT * (1.0 - day)
                         + np.array(config.AMBIENT_COLOR, dtype=np.float32) * day).astype(np.float32)
 
+        previous = getattr(self, "direction", None)
         self._update_direction()
-        self._key = None
-
-    @property
-    def time_label(self):
-        hours = int((self.phase * 24.0) % 24.0)
-        minutes = int(((self.phase * 24.0) % 1.0) * 60.0)
-        return f"{hours:02d}:{minutes:02d}"
+        if previous is None or not np.array_equal(previous, self.direction):
+            self._key = None
 
     def update(self, focus):
-        """Re-centre the shadow frustum on `focus`; returns True if it moved.
-
-        The centre snaps to whole shadow-map texels so shadows do not shimmer."""
         focus = np.asarray(focus, dtype=np.float32)
         t = self.texel_world
         cr, cu = float(focus @ self._right), float(focus @ self._up)

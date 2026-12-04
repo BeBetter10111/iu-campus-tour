@@ -1,13 +1,9 @@
-"""Automatic guided-tour route: shortest paths between stops along the road graph,
-then smoothed and pushed away from buildings."""
-
 import heapq
 import math
 from collections import defaultdict
 
 import numpy as np
 
-from scene.data import load_json
 from scene.geometry2d import nearest_on_edges, point_in_edges
 
 ALLOWED_KINDS = {"service", "footway", "path", "pedestrian", "residential", "cycleway", "unclassified", "track"}
@@ -19,7 +15,6 @@ def _key(p):
 
 
 def build_graph(roads, allowed=ALLOWED_KINDS):
-    """Build a road graph with edge lengths as weights."""
     adj = defaultdict(dict)
     for r in roads:
         if r.get("kind") not in allowed:
@@ -35,7 +30,6 @@ def build_graph(roads, allowed=ALLOWED_KINDS):
 
 
 def snap_to_graph(adj, xz):
-    """Insert the closest point on any edge as a new node; return (node, distance)."""
     px, pz = float(xz[0]), float(xz[1])
     best = (np.inf, None, None, None)
     for a, nbrs in adj.items():
@@ -49,8 +43,6 @@ def snap_to_graph(adj, xz):
                 if d < best[0]:
                     best = (d, a, b, (cx, cz))
     d, a, b, c = best
-    if a is None:
-        raise ValueError("The road graph is empty")
     k = _key(c)
     if k not in adj:
         del adj[a][b]
@@ -63,7 +55,6 @@ def snap_to_graph(adj, xz):
 
 
 def shortest_path(adj, src, dst):
-    """Dijkstra; returns the list of nodes from src to dst."""
     dist, prev = {src: 0.0}, {}
     heap = [(0.0, src)]
     while heap:
@@ -87,7 +78,6 @@ def shortest_path(adj, src, dst):
 
 
 def resample(points, spacing, closed=True):
-    """Evenly spaced points along a polyline."""
     P = np.asarray(points, dtype=np.float64)
     if closed:
         P = np.vstack([P, P[:1]])
@@ -100,7 +90,6 @@ def resample(points, spacing, closed=True):
 
 
 def smooth(points, window, spacing, closed=True):
-    """Moving average over about `window` metres."""
     k = max(int(round(window / spacing)) // 2, 1)
     P = np.asarray(points, dtype=np.float64)
     out = np.zeros_like(P)
@@ -115,7 +104,6 @@ def smooth(points, window, spacing, closed=True):
 
 
 def _push_once(P, obstacles, clearance):
-    """Move points that are inside or too close to an obstacle out to `clearance`."""
     moved = False
     for i in range(len(P)):
         x, z = P[i]
@@ -152,14 +140,7 @@ def min_clearance(points, obstacles):
     return best
 
 
-def load_tour_spec(path):
-    return load_json(path)
-
-
 def _route_through_stops(adj, stops, snaps):
-    """Concatenate road paths between snapped stops and literal 'free' points.
-
-    Returns (route points, index of each stop in the route)."""
     route, marks, prev_node = [], [], None
     for i, st in enumerate(stops):
         if "snap" in st:
@@ -181,7 +162,6 @@ def _route_through_stops(adj, stops, snaps):
 
 
 def build_tour(roads, spec, obstacles, eye_height=1.7, waypoint_spacing=7.0):
-    """Build the closed tour; returns waypoints, length, clearance, stop progress, warnings."""
     warnings = []
     adj = build_graph(roads)
     stops = spec["stops"]

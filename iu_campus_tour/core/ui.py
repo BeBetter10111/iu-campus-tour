@@ -23,7 +23,6 @@ _ANCHORS = {"center": ("center", "center"),
 
 @lru_cache(maxsize=64)
 def load_font(size, bold=False):
-    """Return a cached PIL font of the given pixel size."""
     primary = getattr(config, "FONT_BOLD" if bold else "FONT_REGULAR", None)
     candidates = ([str(primary)] if primary else []) + list(_FALLBACK_BOLD if bold else _FALLBACK_REGULAR)
     for name in candidates:
@@ -35,7 +34,6 @@ def load_font(size, bold=False):
 
 
 class Overlay:
-    """Draws textured 2D panels (menu, help, HUD) and solid rectangles over the 3D view."""
 
     def __init__(self):
         self.shader = Shader.from_files("ui.vert", "ui.frag")
@@ -52,11 +50,6 @@ class Overlay:
     def make_text_texture(self, lines, size=None, title=True, font_size=30,
                           min_size=None, pad=20, align="left",
                           bg=(0, 0, 0, 150), colors=None):
-        """Render text lines into an RGBA texture.
-
-        align: "left" | "center" | "right" (per line, inside the box).
-        bg: RGBA background. colors: optional per-line RGB(A) tuples (None = white).
-        """
         lines = [str(line) for line in lines]
         fonts = []
         for index, line in enumerate(lines):
@@ -92,11 +85,6 @@ class Overlay:
 
     def draw_at(self, texture, screen_width, screen_height, anchor="center", margin=20,
                 offset=(0, 0), tint=(1.0, 1.0, 1.0, 1.0)):
-        """Draw a texture anchored on screen and return its pixel rect.
-
-        anchor: center, topleft, topcenter, topright, bottomleft, bottomcenter, bottomright.
-        offset: (dx, dy) in pixels, +y moves down. Returns (x, y_from_top, w, h) in pixels.
-        """
         if screen_width <= 0 or screen_height <= 0 or margin < 0:
             raise ValueError("Screen dimensions must be positive and margin non-negative")
 
@@ -125,7 +113,6 @@ class Overlay:
                 height * 0.5 * screen_height)
 
     def fill_rect(self, x, y, w, h, color, screen_width, screen_height):
-        """Draw a solid RGBA rectangle; x, y are pixels from the top-left corner."""
         if screen_width <= 0 or screen_height <= 0:
             return
         rect = (2 * x / screen_width - 1,
@@ -135,9 +122,6 @@ class Overlay:
         self.draw(self._white, rect, color)
 
     def draw(self, texture, rect, tint=(1.0, 1.0, 1.0, 1.0)):
-        """Draw a texture into a rect given as (x, y, w, h) in NDC (bottom-left origin).
-
-        Depth test and culling are switched off for the overlay and restored afterwards."""
         depth, cull, blend = (glIsEnabled(GL_DEPTH_TEST), glIsEnabled(GL_CULL_FACE),
                               glIsEnabled(GL_BLEND))
         glDisable(GL_DEPTH_TEST)

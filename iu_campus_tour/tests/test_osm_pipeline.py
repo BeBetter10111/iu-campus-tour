@@ -92,7 +92,8 @@ def test_resolve_style_and_spawn():
     ov = {"by_name": {_norm("A1"): {"levels": 7, "facade": "white"}}, "by_id": {}}
     big = {"id": "way/1", "name": "a1", "kind": "yes", "levels": None, "height": None, "outer": [[0, 0], [90, 0], [90, 20], [0, 20]]}
     st = resolve_style(big, ov)
-    assert st["levels"] == 7 and abs(st["height"] - 7 * 3.6) < 1e-6 and st["facade"] == "white" and st["collidable"]
+    assert st["levels"] == 7 and st["facade"] == "white" and st["collidable"]
+    assert abs(st["height"] - 7 * config.FLOOR_HEIGHT) < 1e-6
     kiosk = {"id": "way/2", "name": "", "kind": "yes", "levels": None, "height": None, "outer": [[0, 0], [5, 0], [5, 5], [0, 5]]}
     assert resolve_style(kiosk, ov)["levels"] == 1
     shed = {"id": "way/3", "name": "", "kind": "roof", "levels": None, "height": None, "outer": [[0, 0], [20, 0], [20, 6], [0, 6]]}
@@ -105,7 +106,6 @@ def test_resolve_style_and_spawn():
     (sx, sz), yaw = find_spawn(data, [rings_to_edges([big["outer"]])])
     assert not point_in_edges(sx, sz, rings_to_edges([big["outer"]])) and sz > 20, (sx, sz)
 def test_skipped_buildings_ignored_by_spawn():
-    """Skipped buildings must not move the spawn point away from campus."""
     from scene.osm_campus import find_spawn
     near = {"outer": [[0, 0], [40, 0], [40, 20], [0, 20]]}
     far = {"outer": [[900, 900], [940, 900], [940, 920], [900, 920]]}
@@ -114,7 +114,6 @@ def test_skipped_buildings_ignored_by_spawn():
     (fx, fz), _ = find_spawn({"buildings": [near, far]}, [rings_to_edges([near["outer"]])])
     assert fz > 100, "ví dụ minh họa lỗi nếu KHÔNG lọc skip: điểm xuất phát bị kéo ra xa"
 def test_raised_block_bridge():
-    """A raised bridge between floors 3 and 4 must include an underside."""
     from graphics.extrude import build_walls, build_underside
     base, top = 2 * 3.6, 4 * 3.6
     walls = build_walls(np.array(SQUARE, float), [], top, 10.8, 3.6, base=base)
@@ -134,7 +133,9 @@ def test_resolve_style_min_levels():
     b = {"id": "way/9", "name": "", "kind": "university", "levels": None, "height": None,
          "outer": [[0, 0], [4, 0], [4, 22], [0, 22]]}
     st = resolve_style(b, ov)
-    assert abs(st["base"] - 7.2) < 1e-9 and abs(st["height"] - 14.4) < 1e-9 and st["facade"] == "maroon"
+    assert abs(st["base"] - 2 * config.FLOOR_HEIGHT) < 1e-9
+    assert abs(st["height"] - 4 * config.FLOOR_HEIGHT) < 1e-9
+    assert st["facade"] == "maroon"
     plain = resolve_style({**b, "id": "way/10"}, ov)
     assert plain["base"] == 0.0
 def test_road_strip_width_and_normals():
@@ -215,7 +216,6 @@ def test_build_tour_toy():
     assert prog == sorted(prog) and 0.0 <= prog[0] < prog[-1] < 1.0
     assert 300 < tour["length"] < 450
 def test_tour_waypoints_compatible_with_catmull_rom():
-    """Generated waypoints must be usable by a closed, constant-speed path."""
     from scene.tour_route import build_tour
     spec = {"stops": [{"snap": [0, 0]}, {"snap": [100, 0]}, {"snap": [100, 100]}, {"snap": [0, 100]}]}
     wp = build_tour(GRID, spec, [], 1.7)["waypoints"]
@@ -228,7 +228,6 @@ def test_tour_waypoints_compatible_with_catmull_rom():
     steps = np.hypot(*(pts[1:] - pts[:-1])[:, [0, 2]].T)
     assert steps.max() < 2.2 and steps.min() > 1.7
 def _wall_quads(v, idx):
-    """Return the center and normal vectors for each rectangular wall quad."""
     out = []
     ng = tri_normals(v, idx)
     for q in range(len(idx) // 6):
@@ -439,7 +438,6 @@ def test_parking_roof_geometry():
     v, _ = g["walls"]["roof"]
     assert abs(v[:, 1].min() - 3.2) < 1e-6 and abs(v[:, 1].max() - 3.45) < 1e-6
 def test_oriented_box_every_face_outward():
-    """Every side and cap must face outward."""
     from graphics.fence import oriented_box
     for ang in (0.0, 0.7, 2.0, -1.2):
         v, i = oriented_box(3.0, -2.0, 0.5, 1.5, 2.0, 1.0, ang)

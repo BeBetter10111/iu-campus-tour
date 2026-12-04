@@ -11,7 +11,6 @@ TRUNK_BOX_HEIGHT = 3.0
 
 
 def sphere_part(cx, cy, cz, r, sy=1.0, shade=0, seg=9, rings=6):
-    """Low-poly (squashed) sphere; u picks one of the NSHADES foliage colours."""
     verts = []
     u = (shade % NSHADES + 0.5) / NSHADES
     for i in range(rings + 1):
@@ -33,7 +32,6 @@ def sphere_part(cx, cy, cz, r, sy=1.0, shade=0, seg=9, rings=6):
 
 
 def trunk_part(cx, cz, h, r0, r1, sides=6):
-    """Tapered prism from radius r0 at the ground to r1 at height h."""
     verts, idx = [], []
     for j in range(sides):
         a0, a1 = 2 * math.pi * j / sides, 2 * math.pi * (j + 1) / sides
@@ -49,7 +47,6 @@ def trunk_part(cx, cz, h, r0, r1, sides=6):
 
 
 def frond_part(x, y, z, ang, length, width, droop, shade, segs=6):
-    """One palm leaf: a tapered, drooping double-sided strip."""
     u = (shade % NSHADES + 0.5) / NSHADES
     d = np.array([math.cos(ang), 0.0, math.sin(ang)])
     side = np.array([-math.sin(ang), 0.0, math.cos(ang)])
@@ -70,14 +67,10 @@ def frond_part(x, y, z, ang, length, width, droop, shade, segs=6):
 
 
 def _trunk_box(x, z):
-    """Collision box around a trunk (canopies are not solid)."""
     return np.array([x - TRUNK_BOX_HALF, 0.0, z - TRUNK_BOX_HALF, x + TRUNK_BOX_HALF, TRUNK_BOX_HEIGHT, z + TRUNK_BOX_HALF])
 
 
 def make_plant(x, z, kind, rng):
-    """Tropical-looking plant: trunk + a loose cluster of foliage clumps (max reach ~1.15 R).
-
-    Returns (trunk mesh, canopy mesh, trunk collision box); shrubs have no trunk."""
     lo, hi = TREE_KINDS[kind]
     H = float(rng.uniform(lo, hi))
     shade = int(rng.integers(0, NSHADES))
@@ -117,7 +110,6 @@ def make_plant(x, z, kind, rng):
 
 
 def build_plants(placements, seed=1):
-    """Merge all plants into (trunks mesh, canopies mesh, trunk boxes)."""
     rng = np.random.default_rng(seed)
     trunks, canopies, boxes = [], [], []
     for x, z, kind in placements:

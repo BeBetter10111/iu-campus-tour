@@ -33,11 +33,9 @@ class Mode(Enum):
 
 HELP_LINES = [
     "Controls",
-    "W A S D: move    Shift: run    Mouse: look",
-    "G: fly (Q/E for up/down)    R: return to spawn",
-    "SPACE: jump    T: pause/resume day-night    TAB: release mouse",
+    "W A S D: move    Shift: run",
+    "SPACE: jump    TAB: release mouse",
     "M: menu    H: hide help",
-    "Advanced: B Phong/Blinn   N shadows   F2 debug   F3 info",
 ]
 
 
@@ -109,7 +107,6 @@ class App:
 
 
     def set_mode(self, new_mode):
-        """Update application state and input capture consistently."""
         old_mode, self.mode = self.mode, new_mode
         if new_mode == Mode.MENU:
             if old_mode != Mode.MENU:
@@ -123,16 +120,18 @@ class App:
                 self._respawn()
                 self.help_visible, self.help_timer = True, 0.0
             else:
-                self.camera.position[1] = config.EYE_HEIGHT
+                self.jump_velocity = 0.0
+                self.camera.position[1] = self._ground_at(self.camera.position[0],
+                                                          self.camera.position[2]) + config.EYE_HEIGHT
                 if self.collision.collides(self.camera.position):
                     self._respawn()
 
         elif new_mode == Mode.TOUR:
             self._set_mouse_capture(True)
-            self.tour.start(self.camera)
+            if not (old_mode == Mode.MENU and self._last_active_mode == Mode.TOUR):
+                self.tour.start(self.camera)
 
     def _stop_detail(self, index, name, s, path):
-        """Info text and place for tour stop ``index`` (config.TOUR_STOP_INFO, else the nearest place)."""
         names = list(getattr(config, "TOUR_STOP_NAMES", []) or [])
         infos = list(getattr(config, "TOUR_STOP_INFO", []) or [])
         spec = infos[index] if index < len(infos) and index < len(names) and names[index] == name else {}
@@ -147,11 +146,11 @@ class App:
         return {"info": spec.get("info", ""), "place": place, "look": look}
 
     def _tour_spot_clear(self, x, z):
-        """The guided tour may step aside to (x, z) only if no wall, fence or tree is there."""
         y = self._ground_at(x, z) + config.EYE_HEIGHT
         return not self.collision.collides(np.array([x, y, z], dtype=np.float32))
 
     def _respawn(self):
+        self.jump_velocity = 0.0
         self.camera.position[:] = self.SPAWN_POS
         self.camera.yaw, self.camera.pitch = self.SPAWN_YAW, 0.0
         self.camera._update_vectors()
@@ -204,7 +203,6 @@ class App:
             self._set_mouse_capture(True)
 
     def _activate(self, item_id):
-        """Run a menu item ("free", "tour" or "quit")."""
         if item_id == "free":
             self.set_mode(Mode.FREE)
         elif item_id == "tour":
@@ -230,7 +228,12 @@ class App:
             self._activate("free")
         elif key in (pygame.K_2, pygame.K_KP2):
             self._activate("tour")
-        elif key == pygame.K_ESCAPE:
+        elif key in (pygame.K_ESCAPE, pygame.K_m):
+            if self._last_active_mode in (Mode.FREE, Mode.TOUR):
+                self.set_mode(self._last_active_mode)
+            elif key == pygame.K_ESCAPE:
+                self._activate("quit")
+        elif key == pygame.K_q:
             self._activate("quit")
         elif key == pygame.K_UP:
             self.menu.move(-1)
@@ -272,21 +275,21 @@ class App:
             self.help_visible, self.help_timer = not self.help_visible, 0.0
 
     def _common_key(self, key):
-        """Keys that work in both free exploration and the tour."""
         if key == pygame.K_t:
             self.light.paused = not self.light.paused
-            self.toast.show(f"Time paused at {self.light.time_label}" if self.light.paused
+            self.toast.show("Day/night cycle paused" if self.light.paused
                             else "Day/night cycle running")
         elif key == pygame.K_b:
             self.use_blinn = not self.use_blinn
             self.toast.show("Specular: Blinn-Phong" if self.use_blinn else "Specular: Phong")
         elif key == pygame.K_n:
             self.shadows_on = not self.shadows_on
+            self._shadow_dirty = True
             self.toast.show("Shadows: ON" if self.shadows_on else "Shadows: OFF")
         elif key == pygame.K_F2:
             self.debug_mode = (self.debug_mode + 1) % 3
             self.toast.show(f"Debug mode: {self.DEBUG_NAMES[self.debug_mode]}")
-        elif key == pygame.K_F3:
+        elif key == pygame.K_i:
             self.show_info = not self.show_info
             self._info_lines = []
 
@@ -304,7 +307,7 @@ class App:
 
         self.scene.update_dynamic(dt, (float(self.camera.position[0]), float(self.camera.position[2])))
         self.light.advance(dt)
-        self._shadow_dirty |= self.light.update(self.camera.position)
+        self._shadow_dirty |= self.light.update(self.camera.position) or bool(self.scene.dynamic)
 
         self.toast.update(dt)
         if self.mode == Mode.FREE and self.help_visible:
@@ -318,7 +321,6 @@ class App:
                 self._info_lines = self._build_info()
 
     def _update_free(self, keys, dt):
-        """Mouse look, walking with collision, then gravity/jump or flying."""
         if self.mouse_captured:
             self.camera.process_mouse(*pygame.mouse.get_rel())
         delta = self.camera.get_move_delta(keys, dt)
@@ -345,7 +347,6 @@ class App:
             f"Heading: {name} ({bearing:.0f}°)",
             f"Specular: {'Blinn-Phong' if self.use_blinn else 'Phong'}    "
             f"Shadows: {'ON' if self.shadows_on else 'OFF'}",
-            f"Time: {self.light.time_label}",
             f"Debug: {self.DEBUG_NAMES[self.debug_mode]}",
         ]
 
@@ -393,18 +394,19 @@ class App:
         if w <= 0 or h <= 0:
             return
         if self.mode == Mode.MENU:
-            resumable = self._last_active_mode == Mode.FREE
+            last = self._last_active_mode
             self.menu.set_items([
-                ("free", "[1]  Resume exploration" if resumable else "[1]  Free exploration"),
-                ("tour", "[2]  Automatic tour"),
-                ("quit", "[ESC]  Quit"),
+                ("free", "[1]  Resume exploration" if last == Mode.FREE else "[1]  Free exploration"),
+                ("tour", "[2]  Resume tour" if last == Mode.TOUR else "[2]  Automatic tour"),
+                ("quit", "[Q]  Quit" if last in (Mode.FREE, Mode.TOUR) else "[ESC]  Quit"),
             ])
+            self.menu.footer = ("Mouse, or arrow keys + Enter    ESC: back" if last in (Mode.FREE, Mode.TOUR)
+                                else "Mouse, or arrow keys + Enter")
             self.menu.draw(w, h)
             return
 
         name, _ = compass_text(self.camera.front)
-        clock = self.light.time_label + (" (paused)" if self.light.paused else "")
-        self.overlay.draw_at(self._texts["compass"].get([f"Heading: {name}    {clock}"], title=False, font_size=18,
+        self.overlay.draw_at(self._texts["compass"].get([f"Heading: {name}"], title=False, font_size=18,
                                                        pad=10, align="center", min_size=(150, 0)),
                              w, h, anchor="topright")
         if self.mode == Mode.FREE:
@@ -445,7 +447,7 @@ class App:
         status = stop_status(self.tour_stops, progress,
                              current=self.tour.stop_index if self.tour.at_stop else None)
         if status:
-            lines += [f"Now at: {status[0]}", f"Next: {status[1]}"]
+            lines += [f"{'Now at' if self.tour.at_stop else 'Last stop'}: {status[0]}", f"Next: {status[1]}"]
         lines.append("SPACE pause   +/- speed   ENTER next   T time   M menu")
         x, y, tw, th = ov.draw_at(texts["tour"].get(lines, title=False, font_size=20, pad=14),
                                   w, h, anchor="topleft")
@@ -460,7 +462,6 @@ class App:
                        w, h, anchor="bottomleft")
 
     def _stop_panel_lines(self):
-        """Lines of the info panel shown while the tour is halted at a stop."""
         i = self.tour.stop_index
         detail = self.stop_details[i] if i is not None and i < len(self.stop_details) else {}
         place = detail.get("place")
@@ -477,7 +478,6 @@ class App:
         return [lines[0]] + wrap_lines(body, 60) + ["", footer]
 
     def _render_place_info(self, w, h):
-        """Building info during the tour: full panel at a stop, short label while walking."""
         ov, texts = self.overlay, self._texts
         if self.tour.at_stop:
             lines = self._stop_panel_lines()

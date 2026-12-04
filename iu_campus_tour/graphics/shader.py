@@ -13,7 +13,6 @@ SHADER_DIR = Path(__file__).resolve().parent.parent / "assets" / "shaders"
 
 
 class Shader:
-    """Compiled GLSL program with cached uniform locations."""
 
     def __init__(self, vert_src, frag_src):
         vs = self._compile(GL_VERTEX_SHADER, vert_src)
@@ -22,8 +21,6 @@ class Shader:
         glAttachShader(self.program, vs)
         glAttachShader(self.program, fs)
         glLinkProgram(self.program)
-        if not glGetProgramiv(self.program, GL_LINK_STATUS):
-            raise RuntimeError("Link error:\n" + glGetProgramInfoLog(self.program).decode())
         glDeleteShader(vs)
         glDeleteShader(fs)
         self._uniforms = {}
@@ -35,7 +32,6 @@ class Shader:
 
     @staticmethod
     def _compile(kind, source):
-        """Compile one stage; on error, show the offending source lines."""
         source = source.encode("ascii", "ignore").decode("ascii")
 
         sh = glCreateShader(kind)

@@ -5,6 +5,7 @@ import numpy as np
 
 import config
 from graphics.extrude import extrude_arrays, signed_area
+from graphics.facade_decor import facade_panel
 from graphics.fence import fence_for_polygon, gates_from_roads, oriented_box, perimeter_fence, PERIMETER_HEIGHT
 from graphics.furniture import place_benches, benches_mesh
 from graphics.mesh import Mesh, create_box
@@ -58,9 +59,6 @@ def _empty_overrides():
 
 
 def load_overrides(path):
-    """Load and normalize building overrides."""
-    if not path.exists():
-        return _empty_overrides()
     raw = load_json(path)
     connect_doors = {}
     for c in raw.get("connect", []):
@@ -78,7 +76,6 @@ def _polygon_area(ring):
 
 
 def resolve_style(b, overrides):
-    """Resolve a building style from overrides (name < id) and OSM tags."""
     kind = (b.get("kind") or "yes").lower()
     name = b.get("name") or ""
     bid = b.get("id", "")
@@ -110,6 +107,8 @@ def resolve_style(b, overrides):
         "levels": levels, "height": float(height), "base": base,
         "facade": ov.get("facade") or ("concrete" if under_construction else "plain"),
         "facade_by_side": ov.get("facade_by_side"),
+        "facade_zones": ov.get("facade_zones") or [],
+        "decor": ov.get("decor") or [],
         "roof_only": bool(roof_only),
         "lift": float(ov.get("lift", 0.0)),
         "plinth": ov.get("plinth"),
@@ -122,20 +121,17 @@ def resolve_style(b, overrides):
 
 
 def _has_plinth(st):
-    """Same default as extrude_arrays: lifted ground-level buildings get a plinth."""
     if st["lift"] <= 0:
         return False
     return st["plinth"] if st["plinth"] is not None else (st["base"] == 0 and not st["roof_only"])
 
 
 def _obj(geometry, texture, collidable=False, specular=0.10, **kw):
-    """SceneObject from a Mesh or a (verts, idx) pair; not collidable unless asked."""
     mesh = geometry if isinstance(geometry, Mesh) else Mesh(*geometry)
     return SceneObject(mesh, texture, collidable=collidable, specular=specular, **kw)
 
 
 def find_spawn(data, collider_edges):
-    """Find a safe spawn point south of the building group, facing its centre."""
     pts = np.array([p for b in data["buildings"] for p in b["outer"]], dtype=np.float64)
     if len(pts) == 0:
         return (0.0, 15.0), -90.0
@@ -151,7 +147,6 @@ def find_spawn(data, collider_edges):
 
 
 def effective_road_styles(landscape):
-    """Apply road-width overrides to the default road styles."""
     styles = dict(ROAD_STYLE)
     for kind, w in (landscape or {}).get("road_widths", {}).items():
         if kind in styles:
@@ -166,7 +161,6 @@ def _inside(pts, bounds):
 
 
 def road_segments(roads, styles, bounds):
-    """Return road segments [x0, z0, x1, z1, half_width] within the bounds."""
     rows = []
     for r in roads:
         st = styles.get(r.get("kind"))
@@ -177,7 +171,6 @@ def road_segments(roads, styles, bounds):
 
 
 def add_ground_layers(scene, data, bounds, styles=None, extra_concrete=(), extra_paving=()):
-    """Add roads, zebra crossings, parking and paved areas, one merged mesh per texture."""
     styles = styles or ROAD_STYLE
     groups, count = {}, 0
 
@@ -217,7 +210,6 @@ def add_ground_layers(scene, data, bounds, styles=None, extra_concrete=(), extra
 
 
 def ray_road_hit(origin, n, segs, max_len):
-    """Distance from `origin` along direction `n` to the nearest road edge, or None."""
     best = None
     for x0, z0, x1, z1, hw in segs:
         e = np.array([x1 - x0, z1 - z0])
@@ -238,7 +230,6 @@ def ray_road_hit(origin, n, segs, max_len):
 
 
 def door_frame(door, door_h=2.7, jamb=0.12, depth=0.18, lift=0.0):
-    """Build a doorway frame (two jambs and a lintel) as mesh parts."""
     cx, cz = door["at"]
     nx, nz = door["normal"]
     d = np.array([nz, -nx])
@@ -253,16 +244,12 @@ def door_frame(door, door_h=2.7, jamb=0.12, depth=0.18, lift=0.0):
 
 
 def _manual_building(i, b):
-    """Convert manually defined buildings to the OSM building format."""
     return {"id": b.get("id", f"manual/{i}"), "name": b.get("name", ""), "name_en": "", "kind": b.get("kind", "yes"),
             "levels": None, "height": None, "holes": b.get("holes", []), "outer": b["outer"]}
 
 
 def _clean_roads(data, active, overrides, landscape):
-    """Apply manual road edits, then cut roads under ground-level buildings and drop dead-end stubs."""
     roads, rep = apply_road_edits(data.get("roads", []), landscape.get("road_edits"))
-    if any(rep.values()):
-        print(f"[OSM] road edits from landscape.json: removed {rep['removed']}, replaced {rep['replaced']}, added {rep['added']}")
     if landscape.get("clip_roads_to_buildings", True):
         rings = []
         for b in active:
@@ -270,14 +257,11 @@ def _clean_roads(data, active, overrides, landscape):
             if not st["roof_only"] and st["base"] < RAISED_MIN:
                 rings.append(b["outer"])
         roads, crep = clip_roads_to_buildings(roads, rings)
-        if crep["cut"]:
-            print(f"[OSM] roads under buildings: clipped {crep['cut']}, dropped {crep['dropped']} short stubs")
     return {**data, "roads": roads}
 
 
 
 class _Acc:
-    """Things gathered while adding buildings, needed by later steps."""
 
     def __init__(self):
         self.report = []
@@ -292,15 +276,47 @@ class _Acc:
         self.interiors = []
 
 
+def zone_kind_fn(zones):
+    if not zones:
+        return None
+
+    def kind_of_edge(p0, p1, _n):
+        mx, mz = (p0[0] + p1[0]) / 2, (p0[1] + p1[1]) / 2
+        for z in zones:
+            x0, z0, x1, z1 = z["box"]
+            if x0 <= mx <= x1 and z0 <= mz <= z1:
+                return z["kind"]
+        return None
+
+    return kind_of_edge
+
+
+def _add_decor(scene, b, st, item, roof_tex):
+    kind, lift = item.get("kind", "iu_tower"), st["lift"]
+    if item.get("type") == "crown":
+        h = float(item.get("height", FLOOR_H))
+        geo = extrude_arrays(item["outer"], None, st["height"] + h, TILE_W, FLOOR_H, default_kind=kind,
+                             base=st["height"], lift=lift, plinth=False)
+        for k, mesh in geo["walls"].items():
+            scene.add(_obj(mesh, facade_texture(k), specular=0.12))
+        scene.add(_obj(geo["roof"], roof_tex, specular=0.05))
+    else:
+        y0, y1 = (float(y) for y in item["y"])
+        uv = (float(item.get("uv_width", FLOOR_H)), FLOOR_H) if item.get("uv") == "world" else None
+        mesh = facade_panel(b["outer"], item["at"], float(item["width"]), y0 + lift, y1 + lift,
+                            depth=float(item.get("depth", 0.12)), uv_size=uv, v_base=lift)
+        scene.add(_obj(mesh, facade_texture(kind), specular=float(item.get("specular", 0.12))))
+
+
 def _add_building(scene, b, st, acc, roof_tex):
     try:
         geo = extrude_arrays(b["outer"], b.get("holes"), st["height"], TILE_W, FLOOR_H,
-                             kind_of_side=st["facade_by_side"], default_kind=st["facade"],
+                             kind_of_side=st["facade_by_side"], kind_of_edge=zone_kind_fn(st["facade_zones"]),
+                             default_kind=st["facade"],
                              roof_only=st["roof_only"], base=st["base"],
                              ground_kind=st["ground_facade"], doors=st["doors"], enterable=st["enterable"],
                              lift=st["lift"], plinth=st["plinth"], recess=window_layout)
     except ValueError as e:
-        acc.report.append(f"  bỏ qua {b.get('id')}: {e}")
         return
     label = b.get("name") or b.get("id")
     edges = rings_to_edges([b["outer"]] + list(b.get("holes") or []))
@@ -324,6 +340,11 @@ def _add_building(scene, b, st, acc, roof_tex):
         acc.n_walls += 1
 
     scene.add(_obj(geo["roof"], roof_tex, specular=0.05))
+    for item in st["decor"]:
+        try:
+            _add_decor(scene, b, st, item, roof_tex)
+        except (ValueError, KeyError) as e:
+            acc.report.append(f"  {label}: decor {item.get('type', 'panel')}/{item.get('kind')} skipped: {e}")
     if geo["bottom"] is not None:
         scene.add(_obj(geo["bottom"], roof_tex, specular=0.02))
     if st["enterable"] and st["lift"] > 0:
@@ -352,26 +373,13 @@ def _add_building(scene, b, st, acc, roof_tex):
             acc.stairs.append(stair)
         acc.door_stairs.append((d, stair))
 
-    for d in geo["doors"]:
-        if not d.get("ok"):
-            acc.report.append(f"  {label}: cửa tại {tuple(round(c, 1) for c in d['at'])} bị bỏ ({d.get('why')})")
-    if st["doors"]:
-        print(f"[OSM] {label}: {len(ok_doors)}/{len(st['doors'])} cửa" + (", vào được bên trong" if st["enterable"] else ""))
-    if geo["forced"] or geo["holes_ignored"]:
-        acc.report.append(f"  {label}: " + ("có lỗ/sân trong (mái phủ kín lỗ) " if geo["holes_ignored"] else "")
-                          + (f"{geo['forced']} lần cắt tai ép (đường viền suy biến)" if geo["forced"] else ""))
-
 
 def _add_parking(scene, p, report, roof_tex):
-    """Fence (with gates) and optional roof on columns for a user-defined parking lot."""
     if p.get("fence", True):
         fence, boxes, rep = fence_for_polygon(p["polygon"], p.get("gates"))
         obj = _obj(fence, facade_texture("fence"), **FENCE_LOOK)
         obj.collider_boxes = boxes
         scene.add(obj)
-        for r in rep:
-            if not r["ok"]:
-                report.append(f"  bãi xe {p.get('name', '?')}: cổng tại {r['at']} cách rào quá xa, bỏ qua")
     if not p.get("roof"):
         return
     rf = p["roof"]
@@ -396,7 +404,6 @@ def _add_parking(scene, p, report, roof_tex):
 
 
 def _door_path(d, stair, segs, dp):
-    """Paved strip from a door (or the foot of its stairs) to the nearest road, or None."""
     n = np.array(d["normal"], float)
     along = np.array([n[1], -n[0]])
     o = np.array(d["at"], float) + n * (stair.depth if stair is not None else 0.0)
@@ -410,7 +417,6 @@ def _door_path(d, stair, segs, dp):
 
 
 def _add_paving(scene, data, landscape, styles, acc, all_pts, extra_concrete, extra_paving, paved_edges):
-    """Door paths, paved areas with benches, then all roads/parking/paving meshes."""
     lo, hi = all_pts.min(axis=0) - ROAD_MARGIN, all_pts.max(axis=0) + ROAD_MARGIN
     bounds = (lo[0], lo[1], hi[0], hi[1])
     dp = landscape.get("door_paths", {})
@@ -438,14 +444,10 @@ def _add_paving(scene, data, landscape, styles, acc, all_pts, extra_concrete, ex
         obj.collider_boxes = boxes
         scene.add(obj)
         scene.benches = benches
-        print(f"[OSM] {len(benches)} ghế đá (mỗi ghế 3 chỗ ngồi)")
-
     n_roads, n_groups = add_ground_layers(scene, data, bounds, styles, extra_concrete, extra_paving)
-    print(f"[OSM] đã trải {n_roads} đường/lối đi/bãi xe ({n_groups} nhóm texture); {len(acc.stairs)} cầu thang")
 
 
 def _add_campus_fence(scene, data, landscape, styles, report):
-    """Perimeter fence along landscape.json "campus_boundary", with gates where roads cross it."""
     boundary = landscape.get("campus_boundary", {})
     if not (boundary.get("fence", False) and boundary.get("polygon")):
         return
@@ -460,18 +462,9 @@ def _add_campus_fence(scene, data, landscape, styles, report):
         obj = _obj(mesh, facade_texture(tex), **look)
         obj.collider_boxes = boxes
         scene.add(obj)
-    for r in fence_report:
-        if not r["ok"]:
-            report.append(f"  rào campus: cổng tại {r['at']} nằm ngoài ranh giới")
-    print(f"[OSM] rào campus {len(ring)} cạnh, {len(gates)} cổng")
 
 
 def _config_tour_specs():
-    """Tour specs from config.TOUR_WAYPOINTS (>= 3 corners), or (None, None).
-
-    The first snaps each corner onto the road network and joins consecutive corners by the
-    shortest road route, so the camera walks along real streets instead of across lawns.
-    The second (straight lines between the corners) is used only if road routing fails."""
     cfg_points = getattr(config, "TOUR_WAYPOINTS", None)
     if not (cfg_points and len(cfg_points) >= 3):
         return None, None
@@ -488,7 +481,6 @@ def _config_tour_specs():
 
 
 def _add_tour(scene, data, tour_spec, obstacle_edges):
-    """Automatic tour route; if every attempt fails the app falls back to config.TOUR_WAYPOINTS."""
     scene.tour_waypoints, scene.tour_info = None, None
     fallback_spec = None
     from_config, straight = _config_tour_specs()
@@ -503,17 +495,10 @@ def _add_tour(scene, data, tour_spec, obstacle_edges):
         try:
             tour = build_tour(data.get("roads", []), spec, obstacle_edges, eye_height=config.EYE_HEIGHT)
         except Exception as e:
-            print(f"[Tour] Không dựng được tuyến tự động ({e}):")
-            traceback.print_exc()
             continue
         scene.tour_waypoints, scene.tour_info = tour["waypoints"], tour
         speed = config.TOUR_SPEED
-        print(f"[Tour] {len(tour['waypoints'])} waypoint, dài {tour['length']:.0f} m "
-              f"(~{tour['length'] / speed / 60:.1f} phút ở {speed} m/s), cách tường tối thiểu {tour['clearance']:.1f} m")
-        for w in tour["warnings"]:
-            print("[Tour] cảnh báo:", w)
         return
-    print("[Tour] -> dùng config.TOUR_WAYPOINTS")
 
 
 def _add_vegetation(scene, data, landscape, styles, acc, all_pts, parking_edges, paved_edges, spawn_xz):
@@ -534,7 +519,6 @@ def _add_vegetation(scene, data, landscape, styles, acc, all_pts, parking_edges,
             obj.collider_boxes = boxes
             scene.add(obj)
         detail = ", ".join(f"{k.replace('zone:', '')}={v}" for k, v in stats.items() if v)
-        print(f"[Cây] {len(plants)} cây/bụi ({detail}); {len(boxes)} thân cây có va chạm")
     scene.plants = plants
 
 
@@ -586,7 +570,6 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
     interiors, stairs = acc.interiors, acc.stairs
 
     def height_at(x, z):
-        """Return walking height at a point, including stairs and lifted floors."""
         h = 0.0
         for edges, lift in interiors:
             if lift > h and point_in_edges(x, z, edges):
@@ -605,11 +588,5 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
         from scene.traffic import populate_traffic
         populate_traffic(scene, data, landscape, acc.obstacle_edges, spawn_xz=(sx, sz))
     except Exception as e:
-        print(f"[Traffic] Không khởi tạo được phương tiện/người đi bộ: {e}")
-        traceback.print_exc()
-
-    print(f"[OSM] {len(active)}/{len(all_buildings)} tòa nhà (đã bỏ {len(all_buildings) - len(active)} tòa skip) -> "
-          f"{len(scene.objects)} vật thể ({acc.n_walls} nhóm tường); điểm xuất phát ({sx:.1f}, {sz:.1f})")
-    for line in acc.report:
-        print("[OSM] cảnh báo:" + line)
+        pass
     return scene

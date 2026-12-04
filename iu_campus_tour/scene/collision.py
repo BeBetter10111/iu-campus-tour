@@ -8,9 +8,6 @@ class CollisionWorld:
     MAX_STEP = 0.25
 
     def __init__(self, objects):
-        """Collect one AABB per collidable object plus every extra collider box.
-
-        owners[i] is the object whose footprint refines box i (None = plain box)."""
         mins, maxs, owners = [], [], []
         for o in objects:
             if getattr(o, "collidable", False):
@@ -36,7 +33,6 @@ class CollisionWorld:
         return lo, hi
 
     def collides(self, pos):
-        """Broad phase on AABBs, then exact test against wall segments or the footprint."""
         if len(self.aabb_mins) == 0:
             return False
         p_lo, p_hi = self._player_box(pos)
@@ -57,10 +53,6 @@ class CollisionWorld:
         return False
 
     def _hits_dynamic(self, pos, cur=None):
-        """True if ``pos`` overlaps a moving agent.
-
-        With ``cur`` (the position before the step), a step that leads away from an agent
-        already overlapped is allowed, so the player can never get stuck inside one."""
         src = self.dynamic_source
         if src is None:
             return False
@@ -80,7 +72,6 @@ class CollisionWorld:
         return bool(np.any(hit & (d <= d0 + 1e-4)))
 
     def move(self, pos, delta):
-        """Move in small sub-steps, one axis at a time, so the player slides along walls."""
         pos = np.asarray(pos, dtype=np.float32)
         delta = np.asarray(delta, dtype=np.float32)
         dist = float(np.linalg.norm(delta))

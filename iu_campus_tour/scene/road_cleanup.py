@@ -4,7 +4,6 @@ from scene.geometry2d import point_in_edges, rings_to_edges
 
 
 def apply_road_edits(roads, edits):
-    """Return a new road list with ``edits`` = {"remove": [ids], "replace": {id: {...}}, "add": [roads]}."""
     if not edits:
         return list(roads), {"removed": 0, "replaced": 0, "added": 0}
     remove = set(edits.get("remove", []))
@@ -31,7 +30,6 @@ def _polyline_len(P):
 
 
 def _seg_params(a, b, edges):
-    """Parameters t in (0, 1) where segment a->b crosses any polygon edge."""
     r = b - a
     x0, z0, x1, z1 = edges.T
     sx, sz = x1 - x0, z1 - z0
@@ -54,11 +52,6 @@ def _dist_to_polyline(p, P):
 
 
 def clip_roads_to_buildings(roads, building_rings, min_len=3.0, connect_tol=1.5):
-    """Cut roads where they pass under buildings and drop the dangling leftovers.
-
-    A piece that touches a building on one side is kept only if its other end joins another
-    road; otherwise it is a dead-end stub (nothing drives there) and is removed.
-    """
     edge_sets = [rings_to_edges([ring]) for ring in building_rings]
     edge_sets = [e for e in edge_sets if len(e)]
     if not edge_sets:
@@ -125,7 +118,6 @@ def _resample(P, step):
 
 
 def _slice(P, cum, s0, s1):
-    """Sub-polyline between arc lengths s0..s1."""
     def at(s):
         i = int(np.clip(np.searchsorted(cum, s, side="right") - 1, 0, len(P) - 2))
         t = (s - cum[i]) / max(cum[i + 1] - cum[i], 1e-12)
@@ -140,12 +132,6 @@ def _end_dir(P, at_start):
 
 
 def split_at_junctions(roads, widths, marked_kinds, vehicle_kinds, step=0.5, pad=1.5, min_marked=6.0):
-    """Split each marked road into pieces [(points, plain)] around places where it meets another road.
-
-    A sample is "plain" (no markings) when its cross-section overlaps another vehicle road
-    (centre distance < hw_other + hw_self * |cos(angle between the roads)|), grown by ``pad``. Two ways that merely continue each other
-    (shared end point, almost straight, nothing else there) are not treated as a junction.
-    """
     veh = [(i, np.asarray(r["points"], float), widths[r["kind"]] / 2)
            for i, r in enumerate(roads) if r.get("kind") in vehicle_kinds and len(r["points"]) > 1]
     ends = {}
@@ -222,12 +208,6 @@ CROSSING_INSET = 0.35
 
 
 def find_crossings(roads, widths, vehicle_kinds, walk_kinds, merge_dist=4.0):
-    """Zebra crossings where a walkway really crosses a street.
-
-    Returns quads ``[(x, z, u, v) * 4]``: aligned with the street, ``u`` measured in metres
-    across the carriageway (the stripe texture repeats every metre), ``v`` along it.
-    A walkway that merely ends at the street (no continuation on the far side) gets none.
-    """
     streets = [(np.asarray(r["points"], float), widths[r["kind"]] / 2)
                for r in roads if r.get("kind") in vehicle_kinds and len(r["points"]) > 1]
     walks = [np.asarray(r["points"], float)

@@ -3,7 +3,6 @@
     "A1": {
       "levels": 7,
       "facade": "maroon",
-      "note": "Khoi phia NAM cua cum A (Thu vien, Khoa Cong nghe Sinh hoc theo Google Maps). 7 tang. Toan bo mat ngoai va mat san trong deu mau do dom (theo xac nhan cua ban).",
       "ground_facade": "white_plain",
       "enterable": true,
       "doors": [
@@ -62,12 +61,183 @@
           "width": 2.6
         }
       ],
-      "lift": 0.9
+      "lift": 0.9,
+      "facade_zones": [
+        {
+          "box": [
+            -102.5,
+            10.0,
+            -85.6,
+            23.0
+          ],
+          "kind": "iu_wing"
+        },
+        {
+          "box": [
+            -85.6,
+            18.0,
+            -76.6,
+            28.0
+          ],
+          "kind": "iu_tower"
+        },
+        {
+          "box": [
+            -76.6,
+            17.0,
+            -38.2,
+            20.0
+          ],
+          "kind": "iu_grid"
+        },
+        {
+          "box": [
+            -38.3,
+            18.0,
+            -29.6,
+            28.0
+          ],
+          "kind": "iu_tower"
+        },
+        {
+          "box": [
+            -29.6,
+            10.0,
+            0.0,
+            23.0
+          ],
+          "kind": "iu_wing"
+        }
+      ],
+      "decor": [
+        {
+          "type": "crown",
+          "kind": "iu_tower",
+          "outer": [
+            [
+              -85.2,
+              18.4
+            ],
+            [
+              -85.2,
+              27.1
+            ],
+            [
+              -77.0,
+              27.1
+            ],
+            [
+              -77.0,
+              18.4
+            ]
+          ],
+          "height": 3.6
+        },
+        {
+          "type": "crown",
+          "kind": "iu_tower",
+          "outer": [
+            [
+              -37.8,
+              18.6
+            ],
+            [
+              -37.9,
+              27.2
+            ],
+            [
+              -30.0,
+              27.3
+            ],
+            [
+              -30.0,
+              18.6
+            ]
+          ],
+          "height": 3.6
+        },
+        {
+          "type": "crown",
+          "kind": "iu_crown",
+          "outer": [
+            [
+              -77.0,
+              18.4
+            ],
+            [
+              -37.8,
+              18.6
+            ],
+            [
+              -37.8,
+              12.6
+            ],
+            [
+              -77.0,
+              12.4
+            ]
+          ],
+          "height": 3.6
+        },
+        {
+          "type": "panel",
+          "kind": "iu_glass",
+          "at": [
+            -81.1,
+            27.1
+          ],
+          "width": 3.6,
+          "y": [
+            3.6,
+            24.8
+          ],
+          "uv": "world"
+        },
+        {
+          "type": "panel",
+          "kind": "iu_glass",
+          "at": [
+            -33.95,
+            27.25
+          ],
+          "width": 3.6,
+          "y": [
+            3.6,
+            24.8
+          ],
+          "uv": "world"
+        },
+        {
+          "type": "panel",
+          "kind": "iu_logo",
+          "at": [
+            -81.1,
+            27.1
+          ],
+          "width": 3.2,
+          "y": [
+            25.4,
+            28.6
+          ]
+        },
+        {
+          "type": "panel",
+          "kind": "iu_sign",
+          "at": [
+            -57.4,
+            18.5
+          ],
+          "width": 24.0,
+          "y": [
+            25.3,
+            26.75
+          ]
+        }
+      ]
     },
     "A2": {
       "levels": 7,
       "facade": "maroon",
-      "note": "Khoi phia BAC cua cum A (IU Book Zone theo Google Maps). 7 tang. Toan bo mat ngoai va mat san trong deu mau do dom (theo xac nhan cua ban).",
       "ground_facade": "white_plain",
       "enterable": true,
       "doors": [
@@ -126,19 +296,208 @@
           "width": 2.6
         }
       ],
-      "lift": 0.9
+      "lift": 0.9,
+      "facade_note": "Mat BAC lam giong mat tien A1 (cung bo cuc 2 thap); logo tren thap phia dong (ben trai khi nhin tu phia bac).",
+      "facade_zones": [
+        {
+          "box": [
+            -102.5,
+            -34.5,
+            -85.6,
+            -20.0
+          ],
+          "kind": "iu_wing"
+        },
+        {
+          "box": [
+            -85.6,
+            -36.0,
+            -76.9,
+            -26.0
+          ],
+          "kind": "iu_tower"
+        },
+        {
+          "box": [
+            -42.5,
+            -32.0,
+            -38.4,
+            -26.0
+          ],
+          "kind": "iu_wing"
+        },
+        {
+          "box": [
+            -77.0,
+            -32.5,
+            -72.5,
+            -26.0
+          ],
+          "kind": "iu_wing"
+        },
+        {
+          "box": [
+            -76.9,
+            -33.0,
+            -38.5,
+            -26.0
+          ],
+          "kind": "iu_grid"
+        },
+        {
+          "box": [
+            -38.5,
+            -36.0,
+            -29.7,
+            -26.0
+          ],
+          "kind": "iu_tower"
+        },
+        {
+          "box": [
+            -29.7,
+            -34.5,
+            0.0,
+            -20.0
+          ],
+          "kind": "iu_wing"
+        }
+      ],
+      "decor": [
+        {
+          "type": "crown",
+          "kind": "iu_tower",
+          "outer": [
+            [
+              -77.2,
+              -27.8
+            ],
+            [
+              -77.2,
+              -35.4
+            ],
+            [
+              -85.2,
+              -35.5
+            ],
+            [
+              -85.2,
+              -27.8
+            ]
+          ],
+          "height": 3.6
+        },
+        {
+          "type": "crown",
+          "kind": "iu_tower",
+          "outer": [
+            [
+              -30.1,
+              -35.1
+            ],
+            [
+              -38.1,
+              -35.1
+            ],
+            [
+              -38.1,
+              -27.5
+            ],
+            [
+              -30.1,
+              -27.5
+            ]
+          ],
+          "height": 3.6
+        },
+        {
+          "type": "crown",
+          "kind": "iu_crown",
+          "outer": [
+            [
+              -73.0,
+              -32.0
+            ],
+            [
+              -42.0,
+              -31.8
+            ],
+            [
+              -42.0,
+              -25.8
+            ],
+            [
+              -73.0,
+              -25.8
+            ]
+          ],
+          "height": 3.6
+        },
+        {
+          "type": "panel",
+          "kind": "iu_glass",
+          "at": [
+            -81.2,
+            -35.45
+          ],
+          "width": 3.6,
+          "y": [
+            3.6,
+            24.8
+          ],
+          "uv": "world"
+        },
+        {
+          "type": "panel",
+          "kind": "iu_glass",
+          "at": [
+            -34.1,
+            -35.1
+          ],
+          "width": 3.6,
+          "y": [
+            3.6,
+            24.8
+          ],
+          "uv": "world"
+        },
+        {
+          "type": "panel",
+          "kind": "iu_logo",
+          "at": [
+            -34.1,
+            -35.1
+          ],
+          "width": 3.2,
+          "y": [
+            25.4,
+            28.6
+          ]
+        },
+        {
+          "type": "panel",
+          "kind": "iu_sign",
+          "at": [
+            -57.5,
+            -31.9
+          ],
+          "width": 22.0,
+          "y": [
+            25.3,
+            26.75
+          ]
+        }
+      ]
     },
     "Laboratory": {
       "levels": null,
-      "facade": "plain",
-      "note": "South immediately north of A2; matches the 'Biotechnology laboratory area' location on Google Maps. PLEASE CONFIRM the number of floors (currently default 2)."
+      "facade": "plain"
     }
   },
   "by_id": {
     "way/499419582": {
       "levels": 7,
       "facade": "maroon",
-      "note": "Khoi noi phia TAY giua A1 va A2 (678 m2), mau do dom. CAN XAC NHAN so tang (dang gia dinh 7, dac tu mat dat).",
       "ground_facade": "white_plain",
       "enterable": true,
       "doors": [
@@ -166,83 +525,65 @@
       "levels": 4,
       "min_levels": 2,
       "facade": "white",
-      "note": "Khoi hep phia DONG (119 m2): chi la CAU NOI giua A1 va A2 o tang 3-4 (theo xac nhan cua ban) -> nang len tu 7.2 m den 14.4 m, ben duoi di bo xuyen qua. Quy uoc tang 1 = tang tret; neu 'tang 3-4' cua ban la lau 3-4 (tinh tu tren tang tret) thi doi min_levels=3, levels=5. Nang theo +0.9 m cung A1/A2 (khong co be).",
       "lift": 0.9,
       "plinth": false
     },
     "way/259209295": {
       "levels": null,
-      "facade": "plain",
-      "note": "IU Canteen (khoi chinh, 1213 m2, khop vi tri va dien tich voi anh OSM). CAN XAC NHAN so tang."
+      "facade": "plain"
     },
     "way/490258285": {
       "levels": null,
-      "facade": "plain",
-      "note": "Khoi phu phia tay cua can-tin (586 m2). CAN XAC NHAN."
+      "facade": "plain"
     },
     "way/490258286": {
       "levels": null,
-      "facade": "plain",
-      "note": "Khoi phu phia tay-bac cua can-tin (248 m2). CAN XAC NHAN."
+      "facade": "plain"
     },
     "way/1216806172": {
       "levels": 7,
-      "facade": "concrete",
-      "note": "IU Administration Building (A3 on Google Maps). Set to 7 floors."
+      "facade": "concrete"
     },
     "way/717915808": {
-      "skip": true,
-      "note": "Nha Van hoa Sinh vien (OSM: 6 tang). Nam ~250-340 m ve phia NAM, ben kia duong Quang Truong Sang Tao -> ngoai IU."
+      "skip": true
     },
     "way/290484111": {
-      "skip": true,
-      "note": "Nha H1. Nam ~250-330 m ve phia DONG-BAC -> ngoai IU."
+      "skip": true
     },
     "way/290482143": {
-      "skip": true,
-      "note": "Nha H2 (OSM: 8 tang). Nam ~290-360 m ve phia DONG-BAC -> ngoai IU."
+      "skip": true
     },
     "way/290242864": {
-      "skip": true,
-      "note": "Nha dieu hanh. Nam ~300-350 m ve phia TAY-NAM -> ngoai IU."
+      "skip": true
     },
     "way/290326857": {
-      "skip": true,
-      "note": "BK English. Nam ~310-350 m ve phia DONG, ben kia duong Le Quy Don / Ta Quang Buu -> ngoai IU."
+      "skip": true
     },
     "way/738556649": {
-      "skip": true,
-      "note": "Nam ~180-230 m ve phia NAM, ben kia duong Quang Truong Sang Tao -> ngoai IU."
+      "skip": true
     },
     "way/727362141": {
-      "skip": true,
-      "note": "Nam ben kia duong William Shakespeare (phia TAY) -> ngoai IU."
+      "skip": true
     },
     "relation/3858829#0": {
-      "skip": true,
-      "note": "Co 2 lo (san trong). Nam ben kia duong William Shakespeare -> ngoai IU."
+      "skip": true
     },
     "relation/15820688#0": {
-      "skip": true,
-      "note": "Co 2 lo (san trong). Nam ben kia duong William Shakespeare -> ngoai IU."
+      "skip": true
     },
     "way/1419105580": {
-      "skip": true,
-      "note": "Nha kinh (greenhouse), nam xa ve phia TAY, ben kia duong William Shakespeare -> ngoai IU. (Nha kinh 'Nursery greenhouse' trong anh Google Maps KHONG co trong du lieu OSM nay.)"
+      "skip": true
     },
     "way/1419105581": {
-      "skip": true,
-      "note": "Nam xa ve phia TAY, ben kia duong William Shakespeare -> ngoai IU."
+      "skip": true
     },
     "manual/canteen_north_1": {
       "levels": null,
-      "facade": "plain",
-      "note": "Noi dai can-tin ve phia Bac den hang voi mat Bac cua A2 (z = -35), theo anh ban gui. CAN XAC NHAN so tang."
+      "facade": "plain"
     },
     "manual/canteen_north_2": {
       "levels": null,
-      "facade": "plain",
-      "note": "Noi dai khoi phu can-tin ve phia Bac; chua tru phan nha phu (way/490258286) da co san."
+      "facade": "plain"
     }
   },
   "connect": [
@@ -272,7 +613,7 @@
   "extra_buildings": [
     {
       "id": "manual/canteen_north_1",
-      "name": "Can-tin (phan noi dai, khoi chinh)",
+      "name": "Can-tin(main)",
       "kind": "yes",
       "outer": [
         [
@@ -295,7 +636,7 @@
     },
     {
       "id": "manual/canteen_north_2",
-      "name": "Can-tin (phan noi dai, khoi phu)",
+      "name": "Can-tin(phu)",
       "kind": "yes",
       "outer": [
         [

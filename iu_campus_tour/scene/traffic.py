@@ -1,5 +1,3 @@
-"""Moving cars and pedestrians on the road graph, plus parked cars (pure logic; meshes at the end)."""
-
 import math
 from collections import defaultdict
 
@@ -23,7 +21,7 @@ PED_HEAR_RANGE = 6.0
 CAR_HALF_WIDTH = 0.9
 CAR_CORRIDOR = CAR_HALF_WIDTH + 0.3 + 0.6
 ROADSIDE_MARGIN = 0.6
-DODGE_SPEED = 2.2
+DODGE_SPEED = 2.0
 TREE_CLEARANCE = {"tree": 1.2, "small": 1.0, "palm": 1.0, "shrub": 1.1}
 WALL_CLEARANCE = 0.5
 
@@ -57,8 +55,6 @@ def _uv(i):
 
 
 class Blockers(list):
-    """Building footprints (edge arrays) + their bounding boxes, so point tests can skip
-    far-away buildings cheaply. Behaves exactly like the plain list it wraps."""
 
     def __init__(self, edge_sets):
         super().__init__(edge_sets)
@@ -67,7 +63,6 @@ class Blockers(list):
 
 
 def _near(blockers, x, z, margin=0.0):
-    """Edge sets of ``blockers`` whose bounding box (grown by ``margin``) contains (x, z)."""
     boxes = getattr(blockers, "boxes", None)
     if boxes is None:
         return blockers
@@ -76,7 +71,6 @@ def _near(blockers, x, z, margin=0.0):
 
 
 def _part(cx, cy, cz, sx, sy, sz, colour):
-    """One axis-aligned box (centre + size) painted with a single palette colour."""
     size = np.array([sx, sy, sz], np.float32)
     u, v = _uv(colour)
     corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
@@ -92,7 +86,6 @@ def _part(cx, cy, cz, sx, sy, sz, colour):
 
 
 def car_arrays(body=0):
-    """Car facing +X (length 4.2, width 1.8, height 1.45)."""
     parts = [_part(0, 0.60, 0, 4.2, 0.62, 1.8, body),
              _part(-0.25, 1.17, 0, 2.2, 0.52, 1.6, 9),
              _part(-0.25, 1.45, 0, 2.0, 0.06, 1.5, body)]
@@ -106,7 +99,6 @@ def car_arrays(body=0):
 
 
 def person_arrays(shirt=16, trousers=14, hair=13):
-    """Pedestrian facing +X (height ~1.75)."""
     parts = [_part(0, 0.40, -0.10, 0.18, 0.80, 0.16, trousers), _part(0, 0.40, 0.10, 0.18, 0.80, 0.16, trousers),
              _part(0, 1.10, 0, 0.26, 0.64, 0.42, shirt),
              _part(0, 1.08, -0.28, 0.14, 0.58, 0.12, shirt), _part(0, 1.08, 0.28, 0.14, 0.58, 0.12, shirt),
@@ -115,7 +107,6 @@ def person_arrays(shirt=16, trousers=14, hair=13):
 
 
 def _segment_clear(a, b, blockers, step=1.5):
-    """True if no sample along a-b is inside (or touching) any blocker footprint."""
     n = max(2, int(math.hypot(b[0] - a[0], b[1] - a[1]) / step) + 1)
     for t in np.linspace(0.0, 1.0, n):
         x, z = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
@@ -130,7 +121,6 @@ def _inside(p, bounds):
 
 
 def usable_graph(roads, kinds, blockers, bounds=None):
-    """Road graph limited to ``kinds``; edges through buildings or outside ``bounds`` are removed."""
     adj = build_graph(roads, allowed=kinds)
     out = defaultdict(dict)
     for a, nb in adj.items():
@@ -142,7 +132,6 @@ def usable_graph(roads, kinds, blockers, bounds=None):
 
 
 class Agent:
-    """Walks along graph edges on the right-hand lane. Pure data + update logic."""
 
     def __init__(self, kind, graph, rng, node, nxt, speed, lane, radius, length, top, colour_variant):
         self.kind, self.graph, self.rng = kind, graph, rng
@@ -177,16 +166,13 @@ class Agent:
             self.half_width = 0.5 * self.widths.get((a, b), 2.8)
 
     def _lateral_point(self, off):
-        """World point at lateral offset ``off`` (+ = right of travel) from the edge centre line at ``s``."""
         dx, dz = self._dir
         return (self.node[0] + dx * self.s - dz * off, self.node[1] + dz * self.s + dx * off)
 
     def _target(self):
-        """Where the agent should be: its lane (keep right) plus any dodge offset."""
         return self._lateral_point(self.lane + self.dodge)
 
     def circles(self):
-        """Collision circles (x, z, r): one for a person, two for a car."""
         if self.length <= 2 * self.radius + 0.1:
             return [(self.x, self.z, self.radius)]
         off = self.length / 2 - self.radius
@@ -208,8 +194,6 @@ class Agent:
         return options[int(self.rng.choice(len(options), p=w))]
 
     def _car_threats(self, cars):
-        """(seen, near): ``seen`` = (distance, lateral) of visible cars whose path covers this person,
-        ``near`` = lateral offsets (in this edge's frame) of every car close enough to matter."""
         dx, dz = self._dir
         rx, rz = -dz, dx
         bx, bz = self.node[0] + dx * self.s, self.node[1] + dz * self.s
@@ -249,7 +233,6 @@ class Agent:
         return not any(circle_hits_rings(x, z, WALL_CLEARANCE, e) for e in _near(blockers, x, z, WALL_CLEARANCE))
 
     def _path_clear(self, p_from, p_to, blockers, trees):
-        """Sideways step from offset ``p_from`` to ``p_to`` touches no tree and no building."""
         n = max(2, int(abs(p_to - p_from) / 0.3) + 1)
         for t in np.linspace(0.0, 1.0, n)[1:]:
             x, z = self._lateral_point(p_from + (p_to - p_from) * t)
@@ -258,8 +241,6 @@ class Agent:
         return True
 
     def _plan_dodge(self, seen, near, blockers, trees):
-        """Pick a roadside offset: move away from the car, never across a car's path,
-        never into a car corridor, never toward a tree/building. None = stay put."""
         p = self.lane + self.dodge
         edge = self.half_width + ROADSIDE_MARGIN
         primary = min(seen)[1]
@@ -304,8 +285,6 @@ class Agent:
         self.dodge += max(-step, min(step, diff))
 
     def update(self, dt, others, player, blockers, trees=None, cars=None):
-        """Advance one step. ``others`` = list of Agents, ``player`` = (x, z) or None,
-        ``trees`` = array (n, 3) x, z, keep-out radius; ``cars`` = moving car agents."""
         if self.kind == "ped":
             if cars is None:
                 cars = [o for o in others if o.kind == "car"]
@@ -374,7 +353,6 @@ class Agent:
         return False
 
     def pose(self):
-        """(x, y, z, yaw_degrees, roll_degrees) for rendering."""
         if self.kind == "ped":
             return (self.x, abs(math.sin(self.phase)) * 0.05, self.z, -math.degrees(self.yaw),
                     math.sin(self.phase) * 4.0)
@@ -394,7 +372,6 @@ class TrafficSystem:
             a.update(dt, self.agents, player_xz, self.blockers, self.trees, self.cars)
 
     def circles(self):
-        """Array (n, 4): x, z, radius, top_height for every collision circle."""
         rows = [(x, z, r, a.top) for a in self.agents for (x, z, r) in a.circles()]
         return np.array(rows, np.float32).reshape(-1, 4)
 
@@ -420,13 +397,11 @@ def _spawn(kind, graph, n, rng, min_gap, avoid, speed, lane_fn, radius, length, 
 
 
 def tree_keepouts(plants):
-    """(x, z, kind, ...) plant tuples -> array (n, 3): x, z, radius a pedestrian must stay outside."""
     rows = [(p[0], p[1], TREE_CLEARANCE.get(p[2] if len(p) > 2 else "tree", 1.2)) for p in (plants or [])]
     return np.array(rows, np.float32).reshape(-1, 3)
 
 
 def edge_widths(roads, kinds, widths=None):
-    """{(a, b): paved width} for every graph edge of the given road kinds."""
     w_of = {**ROAD_WIDTH, **{k: float(v) for k, v in (widths or {}).items()}}
     out = {}
     for r in roads:
@@ -440,8 +415,6 @@ def edge_widths(roads, kinds, widths=None):
 
 
 def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, trees=None, road_widths=None):
-    """Create the car and pedestrian agents (no GL needed).
-    ``trees`` = (x, z, keep-out radius) rows; ``road_widths`` = per-kind width overrides."""
     cfg = {**DEFAULTS, **(cfg or {})}
     rng = np.random.default_rng(cfg.get("seed", seed))
     car_graph = usable_graph(roads, CAR_KINDS, blockers, bounds)
@@ -468,7 +441,6 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
 
 
 def roof_columns(polygon, spacing):
-    """Column centres of a roofed car park (same layout rule as the roof builder)."""
     poly = np.asarray(polygon, float)
     lo, hi = poly.min(axis=0), poly.max(axis=0)
     nx = max(2, int(np.ceil((hi[0] - lo[0] - 1.6) / spacing)) + 1)
@@ -478,7 +450,6 @@ def roof_columns(polygon, spacing):
 
 
 def parked_car_spots(polygon, gates, rng, limit, columns=()):
-    """Grid of parking spots inside a polygon, away from the border, gates and roof columns."""
     poly = np.asarray(polygon, float)
     edges = rings_to_edges([poly])
     lo, hi = poly.min(axis=0), poly.max(axis=0)
@@ -500,7 +471,6 @@ def parked_car_spots(polygon, gates, rng, limit, columns=()):
 
 
 def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
-    """Add parked cars + moving cars/pedestrians to ``scene``. Never raises into the caller."""
     from graphics.mesh import Mesh
     from graphics.texture import Texture
     from scene.scene import SceneObject, DynamicObject
