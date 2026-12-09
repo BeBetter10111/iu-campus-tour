@@ -1,90 +1,69 @@
 import math
 
-import numpy as np
-
 from scene.data import load_json
+
+DEFAULT_PLACE_RADIUS = 10.0
 
 
 def load_places(path):
-    """List of places from places.json ([] if the file is missing)."""
     return load_json(path).get("places", []) if path.exists() else []
 
 
-def place_in_view(places, pos, front, max_dist=120.0, slack_deg=5.0):
-    """Return the nearest place the camera is looking at, or None.
+def _radius(place):
+    return float(place.get("radius", DEFAULT_PLACE_RADIUS))
 
-    A place counts when its centre lies inside a horizontal cone around the view
-    direction; the cone widens with the place radius and is a half-plane when the
-    camera is already inside that radius.
-    """
+
+def place_in_view(places, pos, front, max_dist=120.0, slack_deg=5.0):
     fx, fz = float(front[0]), float(front[2])
-    fl = math.hypot(fx, fz)
-    if fl < 1e-6:
+    front_len = math.hypot(fx, fz)
+    if front_len < 1e-6:
         return None
-    fx, fz = fx / fl, fz / fl
-    best, best_key = None, None
-    for p in places:
-        dx, dz = p["at"][0] - float(pos[0]), p["at"][1] - float(pos[2])
+    fx, fz = fx / front_len, fz / front_len
+
+    best, best_edge_dist = None, None
+    for place in places:
+        dx, dz = place["at"][0] - float(pos[0]), place["at"][1] - float(pos[2])
         dist = math.hypot(dx, dz)
         if dist > max_dist:
             continue
-        r = float(p.get("radius", 10.0))
-        tol = 90.0 if dist <= r else min(90.0, slack_deg + math.degrees(math.asin(r / dist)))
-        ang = math.degrees(math.acos(max(-1.0, min(1.0, (dx * fx + dz * fz) / max(dist, 1e-6)))))
-        if ang <= tol and (best_key is None or dist - r < best_key):
-            best, best_key = p, dist - r
+        radius = _radius(place)
+        if dist <= radius:
+            tolerance = 90.0
+        else:
+            tolerance = min(90.0, slack_deg + math.degrees(math.asin(radius / dist)))
+        cos_angle = (dx * fx + dz * fz) / max(dist, 1e-6)
+        angle = math.degrees(math.acos(max(-1.0, min(1.0, cos_angle))))
+        if angle <= tolerance and (best_edge_dist is None or dist - radius < best_edge_dist):
+            best, best_edge_dist = place, dist - radius
     return best
 
 
-def place_for_key(places, key_name):
-    return next((p for p in places if p.get("key") == key_name), None)
-
-
-def teleport_pose(place, collides, eye_y):
-    """Return (position, yaw_deg) for a place, nudging the stand point if it is blocked.
-
-    collides(pos) -> bool; eye_y(x, z) -> camera height there. Returns None if nothing is free.
-    """
-    sx, sz = place.get("stand", place["at"])
-    lx, lz = place.get("look_at", place["at"])
-    spots = [(sx, sz)] + [(sx + r * math.cos(math.radians(a)), sz + r * math.sin(math.radians(a)))
-                          for r in (1.5, 3.0, 4.5, 6.0, 9.0, 12.0) for a in range(0, 360, 30)]
-    for x, z in spots:
-        pos = np.array([x, eye_y(x, z), z], np.float32)
-        if not collides(pos):
-            return pos, math.degrees(math.atan2(lz - z, lx - x))
-    return None
-
-
 def place_title(place):
-    """Display name of a place (English first, then Vietnamese, then the short code)."""
-    return place.get("name_en") or place.get("name_vi") or place.get("short") or "?"
+    return place.get("name_en") or place.get("short") or "?"
 
 
 def find_place(places, name):
-    """Find a place by its short code, English or Vietnamese name (case-insensitive)."""
     if not name:
         return None
-    n = str(name).strip().lower()
-    for p in places:
-        if any(str(p.get(k, "")).strip().lower() == n for k in ("short", "name_en", "name_vi")):
-            return p
+    wanted = str(name).strip().lower()
+    for place in places:
+        names = (str(place.get(key, "")).strip().lower() for key in ("short", "name_en", "name_vi"))
+        if any(candidate == wanted for candidate in names):
+            return place
     return None
 
 
 def nearby_places(places, x, z, max_dist=60.0):
-    """Places whose edge (centre distance minus radius) is within max_dist of (x, z), nearest first."""
     found = []
-    for p in places:
-        d = math.hypot(p["at"][0] - x, p["at"][1] - z) - float(p.get("radius", 10.0))
-        if d <= max_dist:
-            found.append((max(d, 0.0), p))
+    for place in places:
+        edge_dist = math.hypot(place["at"][0] - x, place["at"][1] - z) - _radius(place)
+        if edge_dist <= max_dist:
+            found.append((max(edge_dist, 0.0), place))
     found.sort(key=lambda item: item[0])
-    return [p for _, p in found]
+    return [place for _, place in found]
 
 
 def place_label_lines(place):
-    """Short two-line label shown under the crosshair: name, one-line description."""
     lines = [place_title(place)]
     if place.get("info"):
         lines.append(place["info"])
@@ -92,9 +71,8 @@ def place_label_lines(place):
 
 
 def place_detail_lines(place):
-    """Full description for the info panel (I key)."""
     lines = place_label_lines(place)
     if place.get("floors"):
         lines.append(f"Floors: {place['floors']}")
-    lines += [str(d) for d in place.get("details", [])]
+    lines += [str(detail) for detail in place.get("details", [])]
     return lines

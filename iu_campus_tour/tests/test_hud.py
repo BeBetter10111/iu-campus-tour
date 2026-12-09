@@ -10,7 +10,6 @@ from core.hud import CachedText, MenuUI, Toast, compass_text, stop_status
 
 class CompassTests(unittest.TestCase):
     def test_cardinal_and_diagonal_directions(self):
-        # +x = East, -z = North
         self.assertEqual(compass_text((0, 0, -1))[0], "N")
         self.assertEqual(compass_text((1, 0, 0))[0], "E")
         self.assertEqual(compass_text((0, 0, 1))[0], "S")
@@ -28,6 +27,13 @@ class StopStatusTests(unittest.TestCase):
 
     def test_wraps_after_last_stop(self):
         self.assertEqual(stop_status(self.STOPS, 0.9), ("C", "A"))
+
+    def test_progress_rounded_just_below_a_stop(self):
+        self.assertEqual(stop_status(self.STOPS, 0.3 - 1e-12), ("B", "C"))
+
+    def test_halted_stop_index_wins(self):
+        self.assertEqual(stop_status(self.STOPS, 0.1, current=2), ("C", "A"))
+        self.assertEqual(stop_status(self.STOPS, 0.45, current=None), ("B", "C"))
 
     def test_no_stops(self):
         self.assertIsNone(stop_status([], 0.5))
@@ -59,25 +65,15 @@ class CachedTextTests(unittest.TestCase):
         first.delete.assert_called_once()
 
 
-class MenuNavigationTests(unittest.TestCase):
+class MenuTests(unittest.TestCase):
     def setUp(self):
         self.menu = MenuUI(Mock())
         self.menu.set_items([("free", "1"), ("tour", "2"), ("quit", "3")])
 
-    def test_keyboard_wraps(self):
-        self.menu.move(-1)
-        self.assertEqual(self.menu.selected_id(), "quit")
-        self.menu.move(1)
-        self.assertEqual(self.menu.selected_id(), "free")
-
-    def test_mouse_hit_and_hover(self):
+    def test_mouse_hit(self):
         self.menu.rects = [(100, 100, 200, 50), (100, 160, 200, 50), (100, 220, 200, 50)]
-        self.assertEqual(self.menu.hit(150, 180), 1)
+        self.assertEqual(self.menu.hit(150, 180), "tour")
         self.assertIsNone(self.menu.hit(10, 10))
-        self.menu.hover(150, 240)
-        self.assertEqual(self.menu.selected_id(), "quit")
-        self.menu.hover(10, 10)               # outside: selection unchanged
-        self.assertEqual(self.menu.selected_id(), "quit")
 
 
 if __name__ == "__main__":

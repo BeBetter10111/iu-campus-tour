@@ -27,7 +27,7 @@ def _data():
 def test_meshes_are_valid():
     for v, i in (T.car_arrays(3), T.person_arrays()):
         assert v.shape[1] == 8 and v.dtype == np.float32 and i.max() < len(v) and len(i) % 3 == 0
-        assert np.all((v[:, 6:] >= 0) & (v[:, 6:] <= 1))            # UVs stay inside the palette
+        assert np.all((v[:, 6:] >= 0) & (v[:, 6:] <= 1))
         assert np.allclose(np.linalg.norm(v[:, 3:6], axis=1), 1.0)
     assert T.car_arrays()[0][:, 1].max() < 2.0 and T.person_arrays()[0][:, 1].max() < 2.0
 
@@ -51,7 +51,7 @@ def test_agents_never_enter_buildings_and_keep_apart():
         for i, a in enumerate(ts.agents):
             for b in ts.agents[i + 1:]:
                 rng_min = min(rng_min, math.hypot(a.x - b.x, a.z - b.z))
-    assert rng_min > 1.0                                              # no cars driving through each other
+    assert rng_min > 1.0
     assert all(a.s >= 0 for a in ts.agents)
 
 
@@ -82,13 +82,13 @@ def test_player_blocked_by_agent_and_can_walk_away():
     w.dynamic_source = ts
     px, pz = a.x - 1.5, a.z
     pos = np.array([px, config.EYE_HEIGHT, pz], np.float32)
-    out = w.move(pos, np.array([1.3, 0, 0], np.float32))              # walk into the person
+    out = w.move(pos, np.array([1.3, 0, 0], np.float32))
     assert math.hypot(out[0] - a.x, out[2] - a.z) >= a.radius + config.PLAYER_RADIUS - 0.3
     assert out[0] < a.x
-    pos2 = np.array([a.x - 0.4, config.EYE_HEIGHT, a.z], np.float32)  # already overlapping -> may leave
+    pos2 = np.array([a.x - 0.4, config.EYE_HEIGHT, a.z], np.float32)
     assert w.move(pos2, np.array([-1.0, 0, 0], np.float32))[0] < pos2[0]
     fly = np.array([a.x - 0.2, config.EYE_HEIGHT + 5, a.z], np.float32)
-    assert w.move(fly, np.array([0.4, 0, 0], np.float32))[0] > fly[0]  # flying overhead is fine
+    assert w.move(fly, np.array([0.4, 0, 0], np.float32))[0] > fly[0]
 
 
 def test_agent_stops_for_player_in_front():
@@ -130,12 +130,10 @@ def test_roofed_parking_avoids_columns_and_bounds():
     assert all(p[0] <= 50 for p in g)
 
 
-# pedestrians dodge cars they see
 STRAIGHT = [{"kind": "service", "points": [[0, 0], [100, 0], [200, 0]]}]
 
 
 def _road_pair(ped_x, car_x, car_dir, trees=None, ped_dir=1):
-    """One pedestrian and one car on a straight 5.5 m service road along +X."""
     rng = np.random.default_rng(0)
     cg = T.usable_graph(STRAIGHT, T.CAR_KINDS, [])
     pg = T.usable_graph(STRAIGHT, T.PED_KINDS, [])
@@ -155,22 +153,21 @@ def _road_pair(ped_x, car_x, car_dir, trees=None, ped_dir=1):
 
 
 def _road_lateral(a):
-    return a.z                                   # road centre line is z = 0
+    return a.z
 
 
 def test_pedestrian_dodges_oncoming_car_to_roadside():
-    ts, car, ped = _road_pair(ped_x=40.0, car_x=130.0, car_dir=-1)   # car comes head-on
+    ts, car, ped = _road_pair(ped_x=40.0, car_x=130.0, car_dir=-1)
     worst = 0.0
     dodged = False
     for _ in range(600):
         ts.update(0.05)
-        if math.hypot(car.x - ped.x, car.z - ped.z) < 4.0:           # while the car passes
+        if math.hypot(car.x - ped.x, car.z - ped.z) < 4.0:
             assert abs(_road_lateral(ped) - _road_lateral(car)) >= T.CAR_CORRIDOR - 0.15
-        if abs(_road_lateral(ped)) > 2.75:                            # beyond the paved edge
+        if abs(_road_lateral(ped)) > 2.75:
             dodged = True
         worst = max(worst, abs(car.x - ped.x) < 2.5 and abs(car.z - ped.z) < 1.2)
     assert dodged and not worst
-    # the car drove on along its lane, the person never went toward the car's side
     assert car.x < 30.0
 
 
@@ -182,25 +179,24 @@ def test_pedestrian_moves_away_from_car_never_across_its_lane():
         ts.update(0.05)
         assert math.copysign(1, ped.z) != side_car or abs(ped.z) < abs(car.z)
         furthest = max(furthest, -side_car * ped.z)
-    assert furthest > 2.75                                            # reached the far roadside
-    assert ped.dodge == 0.0 and abs(ped.z - 0.5) < 0.05               # and went back once the car passed
+    assert furthest > 2.75
+    assert ped.dodge == 0.0 and abs(ped.z - 0.5) < 0.05
 
 
 def test_pedestrian_never_steps_toward_a_tree():
-    # oncoming car drives on the person's left -> the free roadside is on the right, but a tree stands there
     ts, car, ped = _road_pair(ped_x=40.0, car_x=130.0, car_dir=-1)
     ped_side = -math.copysign(1, car.z)
-    tree = np.array([[ped.x, ped_side * 3.6, 1.2]], np.float32)       # tree right on that roadside
+    tree = np.array([[ped.x, ped_side * 3.6, 1.2]], np.float32)
     ts.trees = tree
     for _ in range(600):
         ts.update(0.05)
         assert math.hypot(ped.x - tree[0, 0], ped.z - tree[0, 1]) >= 1.2 - 0.05
-        assert abs(ped.z - car.z) >= 0.9 or abs(ped.x - car.x) > 2.5   # never hit by / into the car's lane
+        assert abs(ped.z - car.z) >= 0.9 or abs(ped.x - car.x) > 2.5
     assert abs(ped.z) <= abs(tree[0, 1])
 
 
 def test_unseen_car_behind_is_not_dodged():
-    ts, car, ped = _road_pair(ped_x=60.0, car_x=20.0, car_dir=1)      # same direction, 40 m behind
+    ts, car, ped = _road_pair(ped_x=60.0, car_x=20.0, car_dir=1)
     for _ in range(10):
         ts.update(0.05)
     assert ped.dodge == 0.0 and ped.alert == 0.0

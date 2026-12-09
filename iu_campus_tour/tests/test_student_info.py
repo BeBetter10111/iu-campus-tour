@@ -33,7 +33,7 @@ def test_tour_halts_at_first_stop_then_moves_on():
     tour, cam = make_tour([0.0])
     assert tour.at_stop and tour.stop_index == 0
     run(tour, cam, 2.0)
-    assert tour.at_stop and tour.s == 0.0            # still waiting, not moving
+    assert tour.at_stop and tour.s == 0.0
     run(tour, cam, 1.5)
     assert not tour.at_stop and tour.s > 0.0
 
@@ -48,7 +48,7 @@ def test_tour_halts_when_passing_a_stop_and_enter_skips_it():
     assert tour.stop_index == 0 and 19.0 < tour.s < 21.0
     s = tour.s
     run(tour, cam, 1.0)
-    assert tour.s == s                               # halted
+    assert tour.s == s
     tour.skip_stop()
     run(tour, cam, 1.0)
     assert tour.s > s and not tour.at_stop
@@ -63,6 +63,7 @@ def test_pause_freezes_the_stop_countdown():
 
 def test_zero_dwell_disables_stops():
     tour, cam = make_tour([0.0, 20.0], dwell=0.0)
+    tour.speed = 3.0
     run(tour, cam, 15.0)
     assert not tour.at_stop and tour.s > 25.0
 

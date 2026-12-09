@@ -20,5 +20,6 @@ dist/
 Thumbs.db
 
 # Packaged builds 
-*.zip
 iu_campus_tour_error.log
+
+.vscode/

@@ -1,7 +1,7 @@
 #version 330 core
 layout(location = 0) in vec3 aPos;
 
-uniform mat4 uLightSpace;   // Projection · View
+uniform mat4 uLightSpace;
 uniform mat4 uModel;
 
 void main() {
