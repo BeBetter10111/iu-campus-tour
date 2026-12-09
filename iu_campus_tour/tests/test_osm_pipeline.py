@@ -227,65 +227,24 @@ def test_tour_waypoints_compatible_with_catmull_rom():
     pts = np.array([path.point_at_distance(i * 2.0) for i in range(int(path.total_length / 2))])
     steps = np.hypot(*(pts[1:] - pts[:-1])[:, [0, 2]].T)
     assert steps.max() < 2.2 and steps.min() > 1.7
-def _wall_quads(v, idx):
-    out = []
-    ng = tri_normals(v, idx)
-    for q in range(len(idx) // 6):
-        vs = v[q * 4:(q + 1) * 4]
-        out.append((vs[:, :3].mean(axis=0), vs[0, 3:6], ng[q * 2], ng[q * 2 + 1]))
-    return out
 def test_ground_floor_split_and_doors():
     from graphics.extrude import build_walls_ground
     g = build_walls_ground(np.array(SQUARE, float), 25.2, 10.8, 3.6, "maroon", "white_plain",
-                           doors=[{"at": [5.0, -0.4], "width": 2.6}], interior=True)
+                           doors=[{"at": [5.0, -0.4], "width": 2.6}])
     assert set(g["walls"]) == {"white_plain", "maroon"}
     vu, _ = g["walls"]["maroon"]
     assert abs(vu[:, 1].min() - 3.6) < 1e-6 and abs(vu[:, 7].min() - 1.0) < 1e-6
     d = g["doors"][0]
     assert d["ok"] and abs(d["width"] - 2.6) < 1e-6 and abs(d["snap_dist"] - 0.4) < 1e-6
     assert abs(d["at"][0] - 5.0) < 1e-6 and abs(d["at"][1]) < 1e-6
-    total = sum(np.hypot(e[2] - e[0], e[3] - e[1]) for e in g["wall_edges"])
-    assert abs(total - (40.0 - 2.6)) < 1e-6
     vg, _ = g["walls"]["white_plain"]
-    assert np.any((np.abs(vg[:, 1] - 2.7) < 1e-6)) and np.any(np.abs(vg[:, 1] - 3.6) < 1e-6)
-def test_interior_faces_point_inward_and_winding():
-    from graphics.extrude import build_walls_ground
-    edges = rings_to_edges([L_SHAPE])
-    g = build_walls_ground(np.array(L_SHAPE, float), 10.8, 10.8, 3.6, "maroon", "white_plain",
-                           doors=[{"at": [10.0, 0.0], "width": 2.6}], interior=True)
-    iv, ii = g["interior"]["walls"]
-    for mid, nrm, n1, n2 in _wall_quads(iv, ii):
-        assert np.dot(n1, nrm) > 0 and np.dot(n2, nrm) > 0
-        inside = mid[[0, 2]] + 0.05 * nrm[[0, 2]]
-        outside = mid[[0, 2]] - 0.05 * nrm[[0, 2]]
-        assert point_in_edges(inside[0], inside[1], edges) and not point_in_edges(outside[0], outside[1], edges)
-    fv, fi = g["interior"]["floor"]
-    cv, ci = g["interior"]["ceiling"]
-    assert np.all(tri_normals(fv, fi)[:, 1] > 0) and np.all(tri_normals(cv, ci)[:, 1] < 0)
-    ev, ei = g["walls"]["white_plain"]
-    for mid, nrm, n1, n2 in _wall_quads(ev, ei):
-        out = mid[[0, 2]] + 0.05 * nrm[[0, 2]]
-        assert not point_in_edges(out[0], out[1], edges) and np.dot(n1, nrm) > 0
+    assert abs(vg[:, 1].min()) < 1e-6 and abs(vg[:, 1].max() - 3.6) < 1e-6
 def test_door_too_far_is_reported():
     from graphics.extrude import build_walls_ground
     g = build_walls_ground(np.array(SQUARE, float), 7.2, 10.8, 3.6, "maroon", "white_plain",
                            doors=[{"at": [5, 30], "width": 2.6}, {"at": [0.5, 5.0], "width": 50.0}])
     assert g["doors"][0]["ok"] is False
     assert g["doors"][1]["ok"] and g["doors"][1]["width"] < 10
-def test_enterable_collision_gap_inside_and_walls():
-    from graphics.extrude import build_walls_ground
-    g = build_walls_ground(np.array(SQUARE, float), 7.2, 10.8, 3.6, "maroon", "white_plain",
-                           doors=[{"at": [5.0, 0.0], "width": 2.6}], interior=True)
-    obj = types.SimpleNamespace(collidable=True, aabb_min=np.array([0, 0, 0], np.float32),
-                                aabb_max=np.array([10, 7.2, 10], np.float32), wall_edges=g["wall_edges"])
-    w = CollisionWorld([obj]); y = config.EYE_HEIGHT
-    assert not w.collides(np.array([5.0, y, 5.0]))
-    assert w.collides(np.array([2.0, y, 0.1]))
-    assert not w.collides(np.array([5.0, y, 0.0]))
-    p = w.move(np.array([5.0, y, -3.0], np.float32), np.array([0, 0, 8.0], np.float32))
-    assert p[2] > 4.9
-    p = w.move(np.array([2.0, y, -3.0], np.float32), np.array([0, 0, 8.0], np.float32))
-    assert p[2] < 0.0
 def test_collider_boxes_block_and_pass_over():
     box = types.SimpleNamespace(collidable=False, collider_boxes=np.array([[4.8, 0.0, 4.8, 5.2, 3.0, 5.2]], np.float32))
     w = CollisionWorld([box]); y = config.EYE_HEIGHT
@@ -294,13 +253,12 @@ def test_collider_boxes_block_and_pass_over():
     assert CollisionWorld([low]).collides(np.array([2.0, y, 2.0]))
 def test_style_door_merge_and_extra_buildings():
     from scene.osm_campus import resolve_style, _norm, _manual_building
-    ov = {"by_name": {_norm("A1"): {"levels": 7, "doors": [{"at": [0, 0]}], "ground_facade": "white_plain", "enterable": True}},
-          "by_id": {"way/1": {"doors": [{"at": [1, 1]}]}},
-          "connect_doors": {"way/1": [{"at": [2, 2], "width": 4}]}, "extra_buildings": []}
+    ov = {"by_name": {_norm("A1"): {"levels": 7, "doors": [{"at": [0, 0]}], "ground_facade": "white_plain"}},
+          "by_id": {"way/1": {"doors": [{"at": [1, 1]}]}}, "extra_buildings": []}
     b = {"id": "way/1", "name": "A1", "kind": "university", "levels": None, "height": None,
          "outer": [[0, 0], [40, 0], [40, 20], [0, 20]]}
     st = resolve_style(b, ov)
-    assert len(st["doors"]) == 3 and st["enterable"] and st["ground_facade"] == "white_plain" and st["levels"] == 7
+    assert len(st["doors"]) == 2 and st["ground_facade"] == "white_plain" and st["levels"] == 7
     mb = _manual_building(0, {"id": "manual/x", "name": "Căn tin", "outer": SQUARE})
     assert mb["id"] == "manual/x" and resolve_style(mb, ov)["levels"] == 2
 def test_plant_geometry_outward_and_boxes():
@@ -309,8 +267,8 @@ def test_plant_geometry_outward_and_boxes():
     tri = v[i.reshape(-1, 3)]
     geo = np.cross(tri[:, 1, :3] - tri[:, 0, :3], tri[:, 2, :3] - tri[:, 0, :3])
     assert np.all((geo * tri[:, 0, 3:6]).sum(axis=1) >= -1e-9)
-    trunk, canopy, boxes = build_plants([(0, 0, "tree"), (10, 0, "small"), (20, 0, "shrub")], seed=3)
-    assert trunk is not None and canopy is not None and len(boxes) == 2
+    trunk, canopy, boxes = build_plants([(0, 0, "tree"), (10, 0, "tree"), (20, 0, "tree")])
+    assert trunk is not None and canopy is not None and len(boxes) == 3
     assert np.allclose(boxes[:, 4], TRUNK_BOX_HEIGHT) and canopy[0][:, 7].min() >= 0 and canopy[0][:, 7].max() <= 1
 def test_vegetation_respects_constraints():
     from scene.landscape import Constraints, generate_vegetation, dist_points_segments, points_in_edges
@@ -352,7 +310,7 @@ def test_lift_shifts_geometry_and_adds_plinth():
     from graphics.extrude import extrude_arrays
     lift, H = 0.9, 25.2
     g = extrude_arrays(np.array(SQUARE, float), [], H, ground_kind="white_plain", default_kind="maroon",
-                       doors=[{"at": [5.0, 0.0], "width": 2.6}], enterable=True, lift=lift)
+                       doors=[{"at": [5.0, 0.0], "width": 2.6}], lift=lift)
     vw, _ = g["walls"]["white_plain"]
     assert abs(vw[:, 1].min()) < 1e-6
     assert np.any(np.abs(vw[:, 1] - lift) < 1e-6)
@@ -360,8 +318,6 @@ def test_lift_shifts_geometry_and_adds_plinth():
     assert abs(vm[:, 1].min() - (lift + 3.6)) < 1e-6 and abs(vm[:, 1].max() - (lift + H)) < 1e-6
     assert abs(vm[:, 7].min() - 1.0) < 1e-6
     assert abs(g["roof"][0][:, 1].max() - (lift + H)) < 1e-6
-    fl = g["interior"]["floor"][0]
-    assert abs(fl[0, 1] - (lift + 0.02)) < 1e-6 and abs(g["interior"]["ceiling"][0][0, 1] - (lift + 3.6)) < 1e-6
     plinth = vw[(vw[:, 1] < lift - 1e-6) | (np.abs(vw[:, 1] - lift) < 1e-6)]
     assert len(plinth) >= 16
     g2 = extrude_arrays(np.array(SQUARE, float), [], 7.2, base=3.6, default_kind="maroon", lift=lift)
@@ -386,7 +342,7 @@ def test_stairs_face_outward_from_door_report():
     from graphics.extrude import build_walls_ground
     from graphics.stairs import Stair
     g = build_walls_ground(np.array(L_SHAPE, float), 25.2, 10.8, 3.6, "maroon", "white_plain",
-                           doors=[{"at": [10.0, 0.0], "width": 2.6}, {"at": [0.0, 12.0], "width": 2.6}], interior=True)
+                           doors=[{"at": [10.0, 0.0], "width": 2.6}, {"at": [0.0, 12.0], "width": 2.6}])
     edges = rings_to_edges([L_SHAPE])
     for d in g["doors"]:
         s = Stair(d["at"], d["normal"], 4.0, 0.9)

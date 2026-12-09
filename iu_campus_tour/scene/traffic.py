@@ -1,3 +1,4 @@
+import heapq
 import math
 from collections import defaultdict
 
@@ -14,6 +15,7 @@ LANE_WIDTH = {"tertiary": 8.5, "tertiary_link": 5.5, "residential": 6.5, "unclas
 
 ROAD_WIDTH = {"tertiary": 8.5, "tertiary_link": 5.5, "residential": 6.5, "unclassified": 5.5, "service": 5.5,
               "track": 3.5, "cycleway": 3.0, "pedestrian": 4.5, "footway": 2.8, "path": 2.2}
+DEFAULT_PATH_WIDTH = 2.8
 
 PED_SEE_RANGE = 22.0
 PED_FOV = math.radians(110.0)
@@ -22,8 +24,15 @@ CAR_HALF_WIDTH = 0.9
 CAR_CORRIDOR = CAR_HALF_WIDTH + 0.3 + 0.6
 ROADSIDE_MARGIN = 0.6
 DODGE_SPEED = 2.0
-TREE_CLEARANCE = {"tree": 1.2, "small": 1.0, "palm": 1.0, "shrub": 1.1}
+DODGE_SEARCH_STEP = 0.4
+DODGE_REPLAN_SECONDS = 0.3
+TREE_CLEARANCE = 1.2
 WALL_CLEARANCE = 0.5
+
+BLOCKED_GIVE_UP = 5.0
+GHOST_SECONDS = 3.0
+PED_CROSSING_SPEEDUP = 1.8
+EXIT_SPEEDUP = 2.0
 
 DEFAULTS = {"enabled": True, "cars": 30, "pedestrians": 100, "parked_cars": 30,
             "car_speed": 6.0, "ped_speed": 1.3, "seed": 2000}
@@ -39,34 +48,44 @@ PALETTE = [
 PALETTE_N = 8
 CELL = 4
 
+COLOR_TYRE = 8
+COLOR_GLASS = 9
+COLOR_SKIN = 12
+COLOR_HAIR = 13
+COLOR_TROUSERS = 14
+COLOR_SHIRT = 18
+
 
 def palette_image():
     img = np.zeros((PALETTE_N * CELL, PALETTE_N * CELL, 4), np.uint8)
     img[:] = (255, 0, 255, 255)
-    for i, c in enumerate(PALETTE):
-        r, q = divmod(i, PALETTE_N)
-        img[r * CELL:(r + 1) * CELL, q * CELL:(q + 1) * CELL] = (*c, 255)
+    for i, color in enumerate(PALETTE):
+        row, col = divmod(i, PALETTE_N)
+        img[row * CELL:(row + 1) * CELL, col * CELL:(col + 1) * CELL] = (*color, 255)
     return img
 
 
 def _uv(i):
-    r, q = divmod(i, PALETTE_N)
-    return (q + 0.5) / PALETTE_N, (r + 0.5) / PALETTE_N
+    row, col = divmod(i, PALETTE_N)
+    return (col + 0.5) / PALETTE_N, (row + 0.5) / PALETTE_N
 
 
 class Blockers(list):
 
     def __init__(self, edge_sets):
         super().__init__(edge_sets)
-        self.boxes = [(e[:, [0, 2]].min(), e[:, [1, 3]].min(), e[:, [0, 2]].max(), e[:, [1, 3]].max())
-                      if len(e) else (np.inf, np.inf, -np.inf, -np.inf) for e in self]
+        self.boxes = [
+            (e[:, [0, 2]].min(), e[:, [1, 3]].min(), e[:, [0, 2]].max(), e[:, [1, 3]].max())
+            if len(e) else (np.inf, np.inf, -np.inf, -np.inf)
+            for e in self
+        ]
 
 
 def _near(blockers, x, z, margin=0.0):
     boxes = getattr(blockers, "boxes", None)
     if boxes is None:
         return blockers
-    return [e for e, (x0, z0, x1, z1) in zip(blockers, boxes)
+    return [edges for edges, (x0, z0, x1, z1) in zip(blockers, boxes)
             if x0 - margin <= x <= x1 + margin and z0 - margin <= z <= z1 + margin]
 
 
@@ -74,35 +93,35 @@ def _part(cx, cy, cz, sx, sy, sz, colour):
     size = np.array([sx, sy, sz], np.float32)
     u, v = _uv(colour)
     corners = ((-1, -1), (1, -1), (1, 1), (-1, 1))
-    verts, idx = [], []
-    for fi, (n, t, b) in enumerate(_BOX_FACES):
-        n, t, b = (np.array(a, np.float32) for a in (n, t, b))
-        for st, sb in corners:
-            p = 0.5 * size * (n + st * t + sb * b) + (cx, cy, cz)
-            verts.append([*p, *n, u, v])
-        k = fi * 4
-        idx += [k, k + 1, k + 2, k, k + 2, k + 3]
-    return np.array(verts, np.float32), np.array(idx, np.uint32)
+    vertices, indices = [], []
+    for face_index, face in enumerate(_BOX_FACES):
+        normal, tangent, bitangent = (np.array(axis, np.float32) for axis in face)
+        for sign_t, sign_b in corners:
+            p = 0.5 * size * (normal + sign_t * tangent + sign_b * bitangent) + (cx, cy, cz)
+            vertices.append([*p, *normal, u, v])
+        base = face_index * 4
+        indices += [base, base + 1, base + 2, base, base + 2, base + 3]
+    return np.array(vertices, np.float32), np.array(indices, np.uint32)
 
 
 def car_arrays(body=0):
     parts = [_part(0, 0.60, 0, 4.2, 0.62, 1.8, body),
-             _part(-0.25, 1.17, 0, 2.2, 0.52, 1.6, 9),
+             _part(-0.25, 1.17, 0, 2.2, 0.52, 1.6, COLOR_GLASS),
              _part(-0.25, 1.45, 0, 2.0, 0.06, 1.5, body)]
-    for sx in (-1.3, 1.3):
-        for sz in (-0.82, 0.82):
-            parts.append(_part(sx, 0.32, sz, 0.66, 0.64, 0.24, 8))
-    for sz in (-0.65, 0.65):
-        parts.append(_part(2.1, 0.68, sz, 0.06, 0.16, 0.30, 10))
-        parts.append(_part(-2.1, 0.68, sz, 0.06, 0.16, 0.30, 11))
+    for x in (-1.3, 1.3):
+        for z in (-0.82, 0.82):
+            parts.append(_part(x, 0.32, z, 0.66, 0.64, 0.24, COLOR_TYRE))
     return merge_meshes(parts)
 
 
-def person_arrays(shirt=16, trousers=14, hair=13):
-    parts = [_part(0, 0.40, -0.10, 0.18, 0.80, 0.16, trousers), _part(0, 0.40, 0.10, 0.18, 0.80, 0.16, trousers),
+def person_arrays(shirt=COLOR_SHIRT, trousers=COLOR_TROUSERS, hair=COLOR_HAIR, skin=COLOR_SKIN):
+    parts = [_part(0, 0.40, -0.10, 0.18, 0.80, 0.16, trousers),
+             _part(0, 0.40, 0.10, 0.18, 0.80, 0.16, trousers),
              _part(0, 1.10, 0, 0.26, 0.64, 0.42, shirt),
-             _part(0, 1.08, -0.28, 0.14, 0.58, 0.12, shirt), _part(0, 1.08, 0.28, 0.14, 0.58, 0.12, shirt),
-             _part(0, 1.55, 0, 0.24, 0.24, 0.24, 12), _part(-0.02, 1.70, 0, 0.27, 0.10, 0.27, hair)]
+             _part(0, 1.08, -0.28, 0.14, 0.58, 0.12, shirt),
+             _part(0, 1.08, 0.28, 0.14, 0.58, 0.12, shirt),
+             _part(0, 1.55, 0, 0.24, 0.24, 0.24, skin),
+             _part(-0.02, 1.70, 0, 0.27, 0.10, 0.27, hair)]
     return merge_meshes(parts)
 
 
@@ -110,8 +129,8 @@ def _segment_clear(a, b, blockers, step=1.5):
     n = max(2, int(math.hypot(b[0] - a[0], b[1] - a[1]) / step) + 1)
     for t in np.linspace(0.0, 1.0, n):
         x, z = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
-        for e in blockers:
-            if point_in_edges(x, z, e):
+        for edges in blockers:
+            if point_in_edges(x, z, edges):
                 return False
     return True
 
@@ -123,11 +142,11 @@ def _inside(p, bounds):
 def usable_graph(roads, kinds, blockers, bounds=None):
     adj = build_graph(roads, allowed=kinds)
     out = defaultdict(dict)
-    for a, nb in adj.items():
-        for b, w in nb.items():
+    for a, neighbours in adj.items():
+        for b, length in neighbours.items():
             if a < b and _inside(a, bounds) and _inside(b, bounds) and _segment_clear(a, b, blockers):
-                out[a][b] = w
-                out[b][a] = w
+                out[a][b] = length
+                out[b][a] = length
     return out
 
 
@@ -151,6 +170,9 @@ class Agent:
         self.alert = 0.0
         self._replan = 0.0
         self.crossing = False
+        self.hidden = False
+        self.gate_turns = 0
+        self.exit_dist = None
         self._edge_len = 1.0
         self._set_edge(node, nxt)
         self.x, self.z = self._target()
@@ -163,7 +185,7 @@ class Agent:
         self._dir = (dx / self._edge_len, dz / self._edge_len)
         self._heading = math.atan2(dz, dx)
         if self.widths is not None:
-            self.half_width = 0.5 * self.widths.get((a, b), 2.8)
+            self.half_width = 0.5 * self.widths.get((a, b), DEFAULT_PATH_WIDTH)
 
     def _lateral_point(self, off):
         dx, dz = self._dir
@@ -181,17 +203,49 @@ class Agent:
                 (self.x - c * off, self.z - s * off, self.radius)]
 
     def _choose_next(self):
-        here, came = self.nxt, self.node
-        options = [n for n in self.graph[here] if n != came]
+        here, came_from = self.nxt, self.node
+        if self.exit_dist is not None:
+            way_out = self._exit_step(here)
+            if way_out is not None:
+                return way_out
+        options = [n for n in self.graph[here] if n != came_from]
         if not options:
-            return came
+            return came_from
         hx, hz = self._dir
-        w = []
+        weights = []
         for n in options:
-            d = math.hypot(n[0] - here[0], n[1] - here[1]) or 1.0
-            w.append(math.exp(2.0 * ((n[0] - here[0]) * hx + (n[1] - here[1]) * hz) / d))
-        w = np.array(w) / sum(w)
-        return options[int(self.rng.choice(len(options), p=w))]
+            dist = math.hypot(n[0] - here[0], n[1] - here[1]) or 1.0
+            straightness = ((n[0] - here[0]) * hx + (n[1] - here[1]) * hz) / dist
+            weights.append(math.exp(2.0 * straightness))
+        weights = np.array(weights) / sum(weights)
+        return options[int(self.rng.choice(len(options), p=weights))]
+
+    def _exit_step(self, here):
+        if self.exit_dist.get(here) == 0.0:
+            hx, hz = self._dir
+            outside = [n for n in self.graph[here] if self.exit_dist.get(n) == 0.0 and n != self.node]
+            if not outside:
+                return None
+            return max(outside, key=lambda n: ((n[0] - here[0]) * hx + (n[1] - here[1]) * hz)
+                       / (math.hypot(n[0] - here[0], n[1] - here[1]) or 1.0))
+        best, best_dist = None, math.inf
+        for n, length in self.graph[here].items():
+            dist = length + self.exit_dist.get(n, math.inf)
+            if dist < best_dist:
+                best, best_dist = n, dist
+        return best
+
+    def head_for_exit(self, exit_dist):
+        self.exit_dist = exit_dist
+        ahead = (self._edge_len - self.s) + exit_dist.get(self.nxt, math.inf)
+        behind = self.s + exit_dist.get(self.node, math.inf)
+        if behind < ahead:
+            self.turn_around()
+
+    def turn_around(self):
+        a, b = self.nxt, self.node
+        self.s = max(0.0, self._edge_len - self.s)
+        self._set_edge(a, b)
 
     def _car_threats(self, cars):
         dx, dz = self._dir
@@ -199,28 +253,31 @@ class Agent:
         bx, bz = self.node[0] + dx * self.s, self.node[1] + dz * self.s
         hx, hz = math.cos(self.yaw), math.sin(self.yaw)
         seen, near, crossing = [], [], False
-        for c in cars:
-            vx, vz = c.x - self.x, c.z - self.z
-            d = math.hypot(vx, vz)
-            if d > PED_SEE_RANGE:
+        for car in cars:
+            vx, vz = car.x - self.x, car.z - self.z
+            dist = math.hypot(vx, vz)
+            if dist > PED_SEE_RANGE:
                 continue
-            lat_here = (c.x - bx) * rx + (c.z - bz) * rz
-            parallel = abs(math.cos(c.yaw) * dx + math.sin(c.yaw) * dz) > 0.5
-            if parallel and d < 16.0:
+            lat_here = (car.x - bx) * rx + (car.z - bz) * rz
+            parallel = abs(math.cos(car.yaw) * dx + math.sin(car.yaw) * dz) > 0.5
+            if parallel and dist < 16.0:
                 near.append(lat_here)
-            cc, cs = math.cos(c.yaw), math.sin(c.yaw)
-            fwd = -vx * cc - vz * cs
-            lat = vx * cs - vz * cc
-            if not -c.length / 2 < fwd < 25.0:
+
+            cc, cs = math.cos(car.yaw), math.sin(car.yaw)
+            ahead_of_car = -vx * cc - vz * cs
+            beside_car = vx * cs - vz * cc
+            if not -car.length / 2 < ahead_of_car < 25.0:
                 continue
             on_this_road = parallel and abs(lat_here) < self.half_width + 0.5
-            if not on_this_road and abs(lat) >= CAR_CORRIDOR:
+            if not on_this_road and abs(beside_car) >= CAR_CORRIDOR:
                 continue
-            visible = d < PED_HEAR_RANGE or (d > 1e-6 and (vx * hx + vz * hz) / d >= math.cos(PED_FOV))
+
+            in_view = dist > 1e-6 and (vx * hx + vz * hz) / dist >= math.cos(PED_FOV)
+            visible = dist < PED_HEAR_RANGE or in_view
             if not visible:
                 continue
             if on_this_road:
-                seen.append((d, lat_here))
+                seen.append((dist, lat_here))
             else:
                 crossing = True
         self.crossing = crossing
@@ -230,7 +287,8 @@ class Agent:
         if trees is not None and len(trees):
             if np.any((trees[:, 0] - x) ** 2 + (trees[:, 1] - z) ** 2 < trees[:, 2] ** 2):
                 return False
-        return not any(circle_hits_rings(x, z, WALL_CLEARANCE, e) for e in _near(blockers, x, z, WALL_CLEARANCE))
+        nearby = _near(blockers, x, z, WALL_CLEARANCE)
+        return not any(circle_hits_rings(x, z, WALL_CLEARANCE, edges) for edges in nearby)
 
     def _path_clear(self, p_from, p_to, blockers, trees):
         n = max(2, int(abs(p_to - p_from) / 0.3) + 1)
@@ -243,22 +301,22 @@ class Agent:
     def _plan_dodge(self, seen, near, blockers, trees):
         p = self.lane + self.dodge
         edge = self.half_width + ROADSIDE_MARGIN
-        primary = min(seen)[1]
-        if abs(p - primary) < 0.05:
+        nearest_car_lat = min(seen)[1]
+        if abs(p - nearest_car_lat) < 0.05:
             first = 1 if self.dodge_target >= 0 else -1
         else:
-            first = 1 if p > primary else -1
-        lanes = list(near) + [c for _, c in seen]
+            first = 1 if p > nearest_car_lat else -1
+        car_lanes = list(near) + [lat for _, lat in seen]
         for side in (first, -first):
             off = side * edge
             while side * off > 0:
-                in_lane = any(abs(off - c) < CAR_CORRIDOR for c in lanes)
-                crosses = any(min(p, off) < c < max(p, off) and abs(c - p) > 0.05 for c in lanes)
-                if crosses:
+                in_lane = any(abs(off - c) < CAR_CORRIDOR for c in car_lanes)
+                crosses_car = any(min(p, off) < c < max(p, off) and abs(c - p) > 0.05 for c in car_lanes)
+                if crosses_car:
                     break
                 if not in_lane and self._path_clear(p, off, blockers, trees):
                     return off
-                off -= side * 0.4
+                off -= side * DODGE_SEARCH_STEP
         return None
 
     def _avoid_cars(self, dt, cars, blockers, trees):
@@ -267,7 +325,7 @@ class Agent:
             self.alert = 1.0
             self._replan -= dt
             if self._replan <= 0.0:
-                self._replan = 0.3
+                self._replan = DODGE_REPLAN_SECONDS
                 off = self._plan_dodge(seen, near, blockers, trees)
                 self.dodge_target = (off - self.lane) if off is not None else self.dodge
         else:
@@ -275,8 +333,8 @@ class Agent:
             self._replan = 0.0
             if self.alert <= 0.0 and self.dodge != 0.0:
                 p, back = self.lane + self.dodge, self.lane
-                if not any(abs(back - c) < CAR_CORRIDOR or min(p, back) < c < max(p, back) for c in near) \
-                        and self._path_clear(p, back, blockers, trees):
+                lane_busy = any(abs(back - c) < CAR_CORRIDOR or min(p, back) < c < max(p, back) for c in near)
+                if not lane_busy and self._path_clear(p, back, blockers, trees):
                     self.dodge_target = 0.0
                 else:
                     self.dodge_target = self.dodge
@@ -289,35 +347,43 @@ class Agent:
             if cars is None:
                 cars = [o for o in others if o.kind == "car"]
             self._avoid_cars(dt, cars, blockers, trees)
-            if self.alert > 0.0 or self.dodge != 0.0:
+            if self.alert > 0.0:
                 self.speed = 0.0
                 self.wait = 0.0
                 self._settle(dt)
                 return
+
         blocked = self._blocked(others, player)
         if self.kind == "ped" and self.crossing:
             blocked = False
         if blocked and self.ghost <= 0.0:
             self.wait += dt
-            if self.wait > 5.0:
-                self.ghost, self.wait = 3.0, 0.0
+            if self.wait > BLOCKED_GIVE_UP:
+                self.ghost, self.wait = GHOST_SECONDS, 0.0
         else:
             self.wait = 0.0
         self.ghost = max(0.0, self.ghost - dt)
+
         want = 0.0 if (blocked and self.ghost <= 0.0) else self.base_speed
         if self.kind == "ped" and self.crossing and want > 0.0:
-            want = self.base_speed * 1.8
-        self.speed += (want - self.speed) * min(1.0, (6.0 if want == 0.0 else 2.5) * dt)
+            want = self.base_speed * PED_CROSSING_SPEEDUP
+        if self.exit_dist is not None and want > 0.0:
+            want *= EXIT_SPEEDUP
+        response = 6.0 if want == 0.0 else 2.5
+        self.speed += (want - self.speed) * min(1.0, response * dt)
         self.s += self.speed * dt
+
         while self.s >= self._edge_len:
             self.s -= self._edge_len
             a, b = self.nxt, self._choose_next()
             self._set_edge(a, b)
+
         tx, tz = self._target()
-        if any(point_in_edges(tx, tz, e) for e in _near(blockers, tx, tz)):
-            a, b = self.nxt, self.node
-            self.s = max(0.0, self._edge_len - self.s)
-            self._set_edge(a, b)
+        if any(point_in_edges(tx, tz, edges) for edges in _near(blockers, tx, tz)):
+            if self.dodge != 0.0:
+                self.dodge = self.dodge_target = 0.0
+            else:
+                self.turn_around()
             tx, tz = self._target()
         self._settle(dt, tx, tz)
 
@@ -327,28 +393,29 @@ class Agent:
         k = min(1.0, 8.0 * dt)
         self.x += (tx - self.x) * k
         self.z += (tz - self.z) * k
-        d = (self._heading - self.yaw + math.pi) % (2 * math.pi) - math.pi
-        self.yaw += d * min(1.0, 6.0 * dt)
+        yaw_diff = (self._heading - self.yaw + math.pi) % (2 * math.pi) - math.pi
+        self.yaw += yaw_diff * min(1.0, 6.0 * dt)
         self.phase += self.speed * dt * (4.5 if self.kind == "ped" else 0.0)
 
     def _blocked(self, others, player):
         gap = 5.0 + self.speed * 0.8 if self.kind == "car" else 1.8
         half_w = 1.25 if self.kind == "car" else 0.55
         c, s = math.cos(self.yaw), math.sin(self.yaw)
-        pts = [(player[0], player[1], 0.35)] if player is not None else []
+        circles = [(player[0], player[1], 0.35)] if player is not None else []
         x, z, base = self.x, self.z, gap + self.length / 2 + half_w
-        for o in others:
-            if o is self:
+        for other in others:
+            if other is self:
                 continue
-            reach = base + o.radius + (o.length / 2 if o.length > o.radius else o.radius)
-            dx, dz = o.x - x, o.z - z
+            other_extent = other.length / 2 if other.length > other.radius else other.radius
+            reach = base + other.radius + other_extent
+            dx, dz = other.x - x, other.z - z
             if dx > reach or -dx > reach or dz > reach or -dz > reach:
                 continue
-            pts.extend(o.circles())
-        for (px, pz, r) in pts:
+            circles.extend(other.circles())
+        for (px, pz, r) in circles:
             dx, dz = px - self.x, pz - self.z
-            fwd, lat = dx * c + dz * s, -dx * s + dz * c
-            if 0.0 < fwd < gap + r + self.length / 2 and abs(lat) < half_w + r:
+            forward, lateral = dx * c + dz * s, -dx * s + dz * c
+            if 0.0 < forward < gap + r + self.length / 2 and abs(lateral) < half_w + r:
                 return True
         return False
 
@@ -359,58 +426,130 @@ class Agent:
         return self.x, 0.04, self.z, -math.degrees(self.yaw), 0.0
 
 
+def exit_distances(graph, campus_edges):
+    dist = {node: 0.0 for node in graph if not point_in_edges(node[0], node[1], campus_edges)}
+    queue = [(0.0, node) for node in dist]
+    heapq.heapify(queue)
+    while queue:
+        d, node = heapq.heappop(queue)
+        if d > dist[node]:
+            continue
+        for n, length in graph[node].items():
+            nd = d + length
+            if nd < dist.get(n, math.inf):
+                dist[n] = nd
+                heapq.heappush(queue, (nd, n))
+    return dist
+
+
 class TrafficSystem:
-    def __init__(self, agents, blockers, trees=None):
+    def __init__(self, agents, blockers, trees=None, campus_edges=None):
         self.agents = agents
         self.blockers = blockers if isinstance(blockers, Blockers) else Blockers(blockers)
         self.trees = np.asarray(trees if trees is not None else [], np.float32).reshape(-1, 3)
         self.cars = [a for a in agents if a.kind == "car"]
+        self.campus_edges = campus_edges
+        self.closed = False
+        self.closing = False
+        self._closed_blockers = None
+        self._exit_cache = {}
+
+    def _has_campus(self):
+        return self.campus_edges is not None and len(self.campus_edges) > 0
+
+    def _inside(self, agent):
+        return point_in_edges(agent.x, agent.z, self.campus_edges)
+
+    def _exit_distances(self, graph):
+        key = id(graph)
+        if key not in self._exit_cache:
+            self._exit_cache[key] = exit_distances(graph, self.campus_edges)
+        return self._exit_cache[key]
+
+    def set_open(self, is_open, closing=False):
+        has_campus = self._has_campus()
+        closed = has_campus and not is_open
+        closing = has_campus and is_open and closing
+        if closing != self.closing:
+            self.closing = closing
+            for agent in self.agents:
+                if closing and self._inside(agent):
+                    agent.head_for_exit(self._exit_distances(agent.graph))
+                else:
+                    agent.exit_dist = None
+        if closed != self.closed:
+            self.closed = closed
+            for agent in self.agents:
+                agent.exit_dist = None
+                agent.hidden = closed and (self._inside(agent) or agent.gate_turns >= 2)
+                if not closed:
+                    agent.gate_turns = 0
 
     def update(self, dt, player_xz=None):
         dt = min(dt, 0.1)
-        for a in self.agents:
-            a.update(dt, self.agents, player_xz, self.blockers, self.trees, self.cars)
+        if not (self.closed or self.closing):
+            for agent in self.agents:
+                agent.update(dt, self.agents, player_xz, self.blockers, self.trees, self.cars)
+            return
+        if self._closed_blockers is None:
+            self._closed_blockers = Blockers(list(self.blockers) + [self.campus_edges])
+        active = [a for a in self.agents if not a.hidden]
+        active_cars = [a for a in active if a.kind == "car"]
+        for agent in active:
+            if agent.exit_dist is not None:
+                agent.update(dt, active, player_xz, self.blockers, self.trees, active_cars)
+                if not self._inside(agent):
+                    agent.exit_dist = None
+                continue
+            before = dict(agent.__dict__)
+            agent.update(dt, active, player_xz, self._closed_blockers, self.trees, active_cars)
+            if self._inside(agent):
+                agent.__dict__.update(before)
+                agent.turn_around()
+                agent.gate_turns += 1
+                agent.hidden = agent.gate_turns >= 2
 
     def circles(self):
-        rows = [(x, z, r, a.top) for a in self.agents for (x, z, r) in a.circles()]
+        rows = [(x, z, r, agent.top) for agent in self.agents if not agent.hidden
+                for (x, z, r) in agent.circles()]
         return np.array(rows, np.float32).reshape(-1, 4)
 
 
 def _spawn(kind, graph, n, rng, min_gap, avoid, speed, lane_fn, radius, length, top, variants, spawn_clear=10.0):
-    edges = [(a, b) for a, nb in graph.items() for b in nb if a < b and graph[a][b] >= 8.0]
+    edges = [(a, b) for a, neighbours in graph.items() for b in neighbours if a < b and graph[a][b] >= 8.0]
     agents, tries = [], 0
     while len(agents) < n and edges and tries < n * 40:
         tries += 1
         a, b = edges[int(rng.integers(len(edges)))]
         if rng.random() < 0.5:
             a, b = b, a
-        ag = Agent(kind, graph, rng, a, b, speed, lane_fn(a, b), radius, length, top, int(rng.integers(variants)))
-        ag.s = rng.uniform(1.0, ag._edge_len - 1.0)
-        ag.x, ag.z = ag._target()
-        ag.yaw = ag._heading
-        if any(math.hypot(ag.x - ax, ag.z - az) < spawn_clear for ax, az in avoid):
+        agent = Agent(kind, graph, rng, a, b, speed, lane_fn(a, b), radius, length, top, int(rng.integers(variants)))
+        agent.s = rng.uniform(1.0, agent._edge_len - 1.0)
+        agent.x, agent.z = agent._target()
+        agent.yaw = agent._heading
+        if any(math.hypot(agent.x - ax, agent.z - az) < spawn_clear for ax, az in avoid):
             continue
-        if any(math.hypot(ag.x - o.x, ag.z - o.z) < min_gap for o in agents):
+        if any(math.hypot(agent.x - other.x, agent.z - other.z) < min_gap for other in agents):
             continue
-        agents.append(ag)
+        agents.append(agent)
     return agents
 
 
 def tree_keepouts(plants):
-    rows = [(p[0], p[1], TREE_CLEARANCE.get(p[2] if len(p) > 2 else "tree", 1.2)) for p in (plants or [])]
+    rows = [(p[0], p[1], TREE_CLEARANCE) for p in (plants or [])]
     return np.array(rows, np.float32).reshape(-1, 3)
 
 
 def edge_widths(roads, kinds, widths=None):
-    w_of = {**ROAD_WIDTH, **{k: float(v) for k, v in (widths or {}).items()}}
+    width_of = {**ROAD_WIDTH, **{k: float(v) for k, v in (widths or {}).items()}}
     out = {}
-    for r in roads:
-        k = r.get("kind")
-        if k not in kinds:
+    for road in roads:
+        kind = road.get("kind")
+        if kind not in kinds:
             continue
-        for p, q in zip(r["points"], r["points"][1:]):
+        for p, q in zip(road["points"], road["points"][1:]):
             k1, k2 = _key(p), _key(q)
-            out[(k1, k2)] = out[(k2, k1)] = max(out.get((k1, k2), 0.0), w_of.get(k, 2.8))
+            out[(k1, k2)] = out[(k2, k1)] = max(out.get((k1, k2), 0.0), width_of.get(kind, DEFAULT_PATH_WIDTH))
     return out
 
 
@@ -418,12 +557,13 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
     cfg = {**DEFAULTS, **(cfg or {})}
     rng = np.random.default_rng(cfg.get("seed", seed))
     car_graph = usable_graph(roads, CAR_KINDS, blockers, bounds)
+
     kind_of = {}
-    for r in roads:
-        if r.get("kind") in CAR_KINDS:
-            for p, q in zip(r["points"], r["points"][1:]):
+    for road in roads:
+        if road.get("kind") in CAR_KINDS:
+            for p, q in zip(road["points"], road["points"][1:]):
                 k1, k2 = _key(p), _key(q)
-                kind_of[(k1, k2)] = kind_of[(k2, k1)] = r["kind"]
+                kind_of[(k1, k2)] = kind_of[(k2, k1)] = road["kind"]
 
     def car_lane(a, b):
         return min(1.6, LANE_WIDTH.get(kind_of.get((a, b), "service"), 5.5) * 0.25)
@@ -434,9 +574,9 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
     peds = _spawn("ped", ped_graph, int(cfg["pedestrians"]), rng, 2.5, avoid, cfg["ped_speed"],
                   lambda a, b: 0.5, 0.3, 0.0, 1.8, 6)
     widths = edge_widths(roads, PED_KINDS, road_widths)
-    for p in peds:
-        p.widths = widths
-        p.half_width = 0.5 * widths.get((p.node, p.nxt), 2.8)
+    for ped in peds:
+        ped.widths = widths
+        ped.half_width = 0.5 * widths.get((ped.node, ped.nxt), DEFAULT_PATH_WIDTH)
     return TrafficSystem(cars + peds, blockers, trees)
 
 
@@ -453,13 +593,13 @@ def parked_car_spots(polygon, gates, rng, limit, columns=()):
     poly = np.asarray(polygon, float)
     edges = rings_to_edges([poly])
     lo, hi = poly.min(axis=0), poly.max(axis=0)
-    gate_pts = [np.array(g["at"], float) for g in (gates or [])]
+    gate_points = [np.array(g["at"], float) for g in (gates or [])]
     spots = []
     for x in np.arange(lo[0] + 3.0, hi[0] - 2.0, 3.2):
         for z in np.arange(lo[1] + 4.0, hi[1] - 3.0, 6.5):
             if not point_in_edges(x, z, edges) or dist_to_edges(x, z, edges) < 3.2:
                 continue
-            if any(np.hypot(x - g[0], z - g[1]) < 6.0 for g in gate_pts):
+            if any(np.hypot(x - g[0], z - g[1]) < 6.0 for g in gate_points):
                 continue
             if any(abs(cx - x) < 1.5 and abs(cz - z) < 2.8 for cx, cz in columns):
                 continue
@@ -487,40 +627,43 @@ def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
             mesh_cache[("c", i)] = Mesh(*car_arrays(i))
         return mesh_cache[("c", i)]
 
-    def ped_mesh(i):
-        if ("p", i) not in mesh_cache:
-            shirts = (16, 17, 18, 19, 20, 21)
-            trousers = (14, 15, 22, 23, 14, 15)
-            mesh_cache[("p", i)] = Mesh(*person_arrays(shirts[i % 6], trousers[(i * 5 + 1) % 6], 13 if i % 2 else 22))
-        return mesh_cache[("p", i)]
+    def ped_mesh():
+        if "p" not in mesh_cache:
+            mesh_cache["p"] = Mesh(*person_arrays())
+        return mesh_cache["p"]
 
-    n_parked = 0
     budget = int(cfg["parked_cars"])
-    for p in landscape.get("parking", []):
+    for parking in landscape.get("parking", []):
         if budget <= 0:
             continue
-        cols = roof_columns(p["polygon"], float(p["roof"].get("column_spacing", 8.0))) if p.get("roof") else ()
-        for (x, z) in parked_car_spots(p["polygon"], p.get("gates"), rng, budget, cols):
-            o = SceneObject(car_mesh(int(rng.integers(8))), palette, position=(x, 0.04, z), rotation_y=90.0)
-            o.cast_shadow, o.collidable, o.specular, o.shininess = True, True, 0.35, 48.0
-            scene.add(o)
-            n_parked += 1
+        if parking.get("roof"):
+            columns = roof_columns(parking["polygon"], float(parking["roof"].get("column_spacing", 8.0)))
+        else:
+            columns = ()
+        for (x, z) in parked_car_spots(parking["polygon"], parking.get("gates"), rng, budget, columns):
+            car = SceneObject(car_mesh(int(rng.integers(8))), palette, position=(x, 0.04, z), rotation_y=90.0)
+            car.cast_shadow, car.collidable, car.specular, car.shininess = True, True, 0.35, 48.0
+            scene.add(car)
             budget -= 1
 
     pts = np.array([q for b in data["buildings"] for q in b["outer"]], float)
     margin = float(cfg.get("area_margin", 120.0))
-    bounds = (pts[:, 0].min() - margin, pts[:, 1].min() - margin, pts[:, 0].max() + margin, pts[:, 1].max() + margin) \
-        if len(pts) else None
+    if len(pts):
+        bounds = (pts[:, 0].min() - margin, pts[:, 1].min() - margin,
+                  pts[:, 0].max() + margin, pts[:, 1].max() + margin)
+    else:
+        bounds = None
     traffic = build_traffic(data.get("roads", []), obstacle_edges, cfg,
                             avoid=[spawn_xz] if spawn_xz else (), seed=cfg["seed"], bounds=bounds,
                             trees=tree_keepouts(getattr(scene, "plants", None)),
                             road_widths=landscape.get("road_widths"))
-    for a in traffic.agents:
-        mesh = car_mesh(a.variant) if a.kind == "car" else ped_mesh(a.variant)
-        a.obj = DynamicObject(mesh, palette, specular=0.3 if a.kind == "car" else 0.05)
-        a.obj.set_pose(*a.pose())
-        scene.add_dynamic(a.obj)
+    boundary = (landscape.get("campus_boundary") or {}).get("polygon")
+    if boundary:
+        traffic.campus_edges = rings_to_edges([boundary])
+    for agent in traffic.agents:
+        mesh = car_mesh(agent.variant) if agent.kind == "car" else ped_mesh()
+        agent.obj = DynamicObject(mesh, palette, specular=0.3 if agent.kind == "car" else 0.05)
+        agent.obj.set_pose(*agent.pose())
+        scene.add_dynamic(agent.obj)
     scene.traffic = traffic
-    n_c = sum(a.kind == "car" for a in traffic.agents)
-    print(f"[Traffic] {n_c} cars, {len(traffic.agents) - n_c} pedestrians, {n_parked} parked cars")
     return traffic

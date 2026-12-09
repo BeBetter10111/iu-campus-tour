@@ -2,9 +2,10 @@ import numpy as np
 
 EPS = 1e-9
 DOOR_SNAP_MAX = 8.0
-DOOR_HEIGHT = 2.7
 DOOR_MIN_PIECE = 0.15
-
+DOOR_MIN_WIDTH = 0.8
+DEFAULT_DOOR_WIDTH = 2.6
+WINDOW_EDGE_MARGIN = 0.05
 
 
 def signed_area(poly):
@@ -77,23 +78,23 @@ def ring_edges(ring, keep_short=False):
     edges = []
     for i in range(len(ring)):
         p0, p1 = ring[i], ring[(i + 1) % len(ring)]
-        L = float(np.hypot(*(p1 - p0)))
-        if L < 1e-3:
+        length = float(np.hypot(*(p1 - p0)))
+        if length < 1e-3:
             if keep_short:
                 edges.append(None)
             continue
-        d = (p1 - p0) / L
-        edges.append((p0, p1, L, d, (-d[1], d[0])))
+        d = (p1 - p0) / length
+        edges.append((p0, p1, length, d, (-d[1], d[0])))
     return edges
 
 
 def nearest_edge(at, edges):
     best = None
-    for i, e in enumerate(edges):
-        if e is None:
+    for i, edge in enumerate(edges):
+        if edge is None:
             continue
-        p0, _, L, d = e[:4]
-        t = float(np.clip((at - p0) @ d, 0.0, L))
+        p0, _, length, d = edge[:4]
+        t = float(np.clip((at - p0) @ d, 0.0, length))
         dist = float(np.hypot(*(at - (p0 + d * t))))
         if best is None or dist < best[0]:
             best = (dist, i, t)
@@ -124,20 +125,15 @@ def _merge_gaps(gaps):
 def _clockwise(ring, strict=True):
     ring = np.asarray(ring, dtype=np.float64)
     area = signed_area(ring)
-    return ring[::-1] if (area > 0 if strict else area >= 0) else ring
+    is_ccw = area > 0 if strict else area >= 0
+    return ring[::-1] if is_ccw else ring
 
 
-
-def _quad(v, idx, p0, p1, y0, y1, n, u0, u1, v0, v1, interior=False):
+def _quad(v, idx, p0, p1, y0, y1, n, u0, u1, v0, v1):
     start = len(v)
-    if interior:
-        nx, nz = -n[0], -n[1]
-        v += [[p1[0], y0, p1[1], nx, 0, nz, u1, v0], [p0[0], y0, p0[1], nx, 0, nz, u0, v0],
-              [p0[0], y1, p0[1], nx, 0, nz, u0, v1], [p1[0], y1, p1[1], nx, 0, nz, u1, v1]]
-    else:
-        nx, nz = n
-        v += [[p0[0], y0, p0[1], nx, 0, nz, u0, v0], [p1[0], y0, p1[1], nx, 0, nz, u1, v0],
-              [p1[0], y1, p1[1], nx, 0, nz, u1, v1], [p0[0], y1, p0[1], nx, 0, nz, u0, v1]]
+    nx, nz = n
+    v += [[p0[0], y0, p0[1], nx, 0, nz, u0, v0], [p1[0], y0, p1[1], nx, 0, nz, u1, v0],
+          [p1[0], y1, p1[1], nx, 0, nz, u1, v1], [p0[0], y1, p0[1], nx, 0, nz, u0, v1]]
     idx += [start, start + 1, start + 2, start, start + 2, start + 3]
 
 
@@ -154,10 +150,6 @@ def flat_polygon(ring, y, tile, up=True):
     return _flat(ring, tris, y, tile, up)
 
 
-
-WINDOW_EDGE_MARGIN = 0.05
-
-
 def _face(v, idx, corners, n, uvs):
     c = np.asarray(corners, dtype=np.float64)
     n = np.asarray(n, dtype=np.float64)
@@ -170,20 +162,22 @@ def _face(v, idx, corners, n, uvs):
 
 
 def _window_rows(a, b, y0, y1, s_off, tile_w, floor_h, layout):
-    w, h, m = layout["w"], layout["h"], WINDOW_EDGE_MARGIN
+    w, h, margin = layout["w"], layout["h"], WINDOW_EDGE_MARGIN
     rows = []
-    for j in range(int(np.floor(y0 / floor_h)) - 1, int(np.ceil(y1 / floor_h)) + 1):
-        ya = j * floor_h + layout["cy"] - h / 2
-        if ya < y0 + m or ya + h > y1 - m:
+    for floor in range(int(np.floor(y0 / floor_h)) - 1, int(np.ceil(y1 / floor_h)) + 1):
+        bottom = floor * floor_h + layout["cy"] - h / 2
+        if bottom < y0 + margin or bottom + h > y1 - margin:
             continue
         cols = []
-        for k in range(int(np.floor((s_off + a) / tile_w)) - 1, int(np.ceil((s_off + b) / tile_w)) + 1):
-            for cx in layout["centers"]:
-                sa = k * tile_w + cx - s_off - w / 2
-                if sa >= a + m and sa + w <= b - m:
-                    cols.append((sa, sa + w))
+        first_tile = int(np.floor((s_off + a) / tile_w)) - 1
+        last_tile = int(np.ceil((s_off + b) / tile_w)) + 1
+        for tile in range(first_tile, last_tile):
+            for center in layout["centers"]:
+                start = tile * tile_w + center - s_off - w / 2
+                if start >= a + margin and start + w <= b - margin:
+                    cols.append((start, start + w))
         if cols:
-            rows.append((ya, ya + h, sorted(cols)))
+            rows.append((bottom, bottom + h, sorted(cols)))
     return rows
 
 
@@ -211,7 +205,8 @@ def _wall_piece(groups, kind, p0, d, nrm, a, b, y0, y1, s_off, tile_w, floor_h, 
     if not rows:
         rect(a, b, y0, y1)
         return
-    rv, ri = groups.setdefault(layout["reveal_kind"], ([], []))
+
+    reveal_v, reveal_idx = groups.setdefault(layout["reveal_kind"], ([], []))
     depth = float(layout["depth"])
     inner = -n * depth
     cur_y = y0
@@ -224,10 +219,14 @@ def _wall_piece(groups, kind, p0, d, nrm, a, b, y0, y1, s_off, tile_w, floor_h, 
             rect(sa, sb, ya, yb, inset=depth)
             bl, br, tr, tl = P(sa, ya), P(sb, ya), P(sb, yb), P(sa, yb)
             hh, ww = yb - ya, sb - sa
-            _face(rv, ri, [bl, bl + inner, tl + inner, tl], along, [(0, 0), (depth, 0), (depth, hh), (0, hh)])
-            _face(rv, ri, [br, br + inner, tr + inner, tr], -along, [(0, 0), (depth, 0), (depth, hh), (0, hh)])
-            _face(rv, ri, [tl, tr, tr + inner, tl + inner], -up, [(0, 0), (ww, 0), (ww, depth), (0, depth)])
-            _face(rv, ri, [bl, br, br + inner, bl + inner], up, [(0, 0), (ww, 0), (ww, depth), (0, depth)])
+            _face(reveal_v, reveal_idx, [bl, bl + inner, tl + inner, tl], along,
+                  [(0, 0), (depth, 0), (depth, hh), (0, hh)])
+            _face(reveal_v, reveal_idx, [br, br + inner, tr + inner, tr], -along,
+                  [(0, 0), (depth, 0), (depth, hh), (0, hh)])
+            _face(reveal_v, reveal_idx, [tl, tr, tr + inner, tl + inner], -up,
+                  [(0, 0), (ww, 0), (ww, depth), (0, depth)])
+            _face(reveal_v, reveal_idx, [bl, br, br + inner, bl + inner], up,
+                  [(0, 0), (ww, 0), (ww, depth), (0, depth)])
         rect(cur_s, b, ya, yb)
         cur_y = yb
     rect(a, b, cur_y, y1)
@@ -251,19 +250,21 @@ def build_walls(outer, holes, height, tile_w, floor_h, kind_of_side=None, defaul
         if (signed_area(ring) < 0) != is_outer:
             ring = ring[::-1]
         s = 0.0
-        for p0, p1, L, _, n in ring_edges(ring):
+        for p0, p1, length, _, n in ring_edges(ring):
             kind = _edge_kind(kind_of_edge, kind_of_side, default_kind, p0, p1, n)
             layout = recess(kind) if recess else None
             if layout:
-                _wall_piece(groups, kind, p0, (p1 - p0) / L, n, 0.0, L, base, height, s, tile_w, floor_h, layout)
+                _wall_piece(groups, kind, p0, (p1 - p0) / length, n, 0.0, length, base, height, s,
+                            tile_w, floor_h, layout)
             else:
                 v, idx = groups.setdefault(kind, ([], []))
-                _quad(v, idx, p0, p1, base, height, n, s / tile_w, (s + L) / tile_w, base / floor_h, height / floor_h)
-            s += L
+                _quad(v, idx, p0, p1, base, height, n, s / tile_w, (s + length) / tile_w,
+                      base / floor_h, height / floor_h)
+            s += length
 
     add_ring(outer, True)
-    for h in holes or []:
-        add_ring(h, False)
+    for hole in holes or []:
+        add_ring(hole, False)
     return _arrays(groups)
 
 
@@ -308,81 +309,74 @@ def _snap_doors(edges, doors):
             report.append({"at": tuple(at), "ok": False, "why": why})
             continue
         dist, i, t = best
-        p0, _, L, d, nrm = edges[i]
-        w = min(float(door.get("width", 2.6)), L - 2 * DOOR_MIN_PIECE)
-        if w < 0.8:
+        p0, _, length, d, nrm = edges[i]
+        width = min(float(door.get("width", DEFAULT_DOOR_WIDTH)), length - 2 * DOOR_MIN_PIECE)
+        if width < DOOR_MIN_WIDTH:
             report.append({"at": tuple(at), "ok": False, "why": "wall edge is too short"})
             continue
-        s0 = min(max(DOOR_MIN_PIECE, t - w / 2), L - DOOR_MIN_PIECE - w)
-        gaps[i].append((s0, s0 + w))
-        c = p0 + d * (s0 + w / 2)
-        report.append({"at": (float(c[0]), float(c[1])), "normal": (float(nrm[0]), float(nrm[1])),
-                       "width": w, "snap_dist": dist, "ok": True, "spec": door,
-                       "edge_len": L, "s_center": s0 + w / 2, "run": _run_extent(edges, i)})
+        start = min(max(DOOR_MIN_PIECE, t - width / 2), length - DOOR_MIN_PIECE - width)
+        gaps[i].append((start, start + width))
+        center = p0 + d * (start + width / 2)
+        report.append({"at": (float(center[0]), float(center[1])), "normal": (float(nrm[0]), float(nrm[1])),
+                       "width": width, "snap_dist": dist, "ok": True, "spec": door,
+                       "edge_len": length, "s_center": start + width / 2, "run": _run_extent(edges, i)})
     return gaps, report
 
 
 def build_walls_ground(outer, height, tile_w, floor_h, default_kind, ground_kind, kind_of_side=None,
-                       doors=None, door_h=DOOR_HEIGHT, interior=False, recess=None, kind_of_edge=None):
+                       doors=None, recess=None, kind_of_edge=None):
     ring = _clockwise(outer)
     edges = ring_edges(ring, keep_short=True)
     gaps, report = _snap_doors(edges, doors)
 
     band_top = min(floor_h, height)
     has_upper = height > band_top + 0.05
-    walls, iv, ii, solid = {}, [], [], []
+    walls = {}
 
-    def ground_quad(pa, pb, y0, ua, ub, n):
+    def ground_quad(pa, pb, ua, ub, n):
         gv, gi = walls.setdefault(ground_kind, ([], []))
-        args = (pa, pb, y0, band_top, n, ua, ub, y0 / floor_h, band_top / floor_h)
-        _quad(gv, gi, *args)
-        if interior:
-            _quad(iv, ii, *args, True)
+        _quad(gv, gi, pa, pb, 0.0, band_top, n, ua, ub, 0.0, band_top / floor_h)
 
-    g_layout = recess(ground_kind) if (recess and not interior) else None
+    ground_layout = recess(ground_kind) if recess else None
     s_cum = 0.0
-    for i, e in enumerate(edges):
-        if e is None:
+    for i, edge in enumerate(edges):
+        if edge is None:
             continue
-        p0, p1, L, d, nrm = e
-        gs = _merge_gaps(gaps[i])
+        p0, p1, length, d, nrm = edge
+        openings = _merge_gaps(gaps[i])
         walls.setdefault(ground_kind, ([], []))
-        for a, b in solid_pieces(gs, L, 1e-6):
+
+        for a, b in solid_pieces(openings, length, 1e-6):
             pa, pb = p0 + d * a, p0 + d * b
-            if g_layout:
-                _wall_piece(walls, ground_kind, p0, d, nrm, a, b, 0.0, band_top, s_cum, tile_w, floor_h, g_layout)
+            if ground_layout:
+                _wall_piece(walls, ground_kind, p0, d, nrm, a, b, 0.0, band_top, s_cum, tile_w, floor_h,
+                            ground_layout)
             else:
-                ground_quad(pa, pb, 0.0, (s_cum + a) / tile_w, (s_cum + b) / tile_w, nrm)
-            solid.append([pa[0], pa[1], pb[0], pb[1]])
-        if door_h < band_top - 0.05:
-            for a, b in gs:
-                ground_quad(p0 + d * a, p0 + d * b, door_h, (s_cum + a) / tile_w, (s_cum + b) / tile_w, nrm)
+                ground_quad(pa, pb, (s_cum + a) / tile_w, (s_cum + b) / tile_w, nrm)
+
+        for a, b in openings:
+            ground_quad(p0 + d * a, p0 + d * b, (s_cum + a) / tile_w, (s_cum + b) / tile_w, nrm)
+
         if has_upper:
             kind_up = _edge_kind(kind_of_edge, kind_of_side, default_kind, p0, p1, nrm)
             up_layout = recess(kind_up) if recess else None
             if up_layout:
-                _wall_piece(walls, kind_up, p0, d, nrm, 0.0, L, band_top, height, s_cum, tile_w, floor_h, up_layout)
+                _wall_piece(walls, kind_up, p0, d, nrm, 0.0, length, band_top, height, s_cum, tile_w, floor_h,
+                            up_layout)
             else:
                 uv, ui = walls.setdefault(kind_up, ([], []))
-                _quad(uv, ui, p0, p1, band_top, height, nrm, s_cum / tile_w, (s_cum + L) / tile_w,
+                _quad(uv, ui, p0, p1, band_top, height, nrm, s_cum / tile_w, (s_cum + length) / tile_w,
                       band_top / floor_h, height / floor_h)
-        s_cum += L
+        s_cum += length
 
-    out = {"walls": _arrays(walls), "interior": None, "wall_edges": None, "doors": report}
-    if interior:
-        tris, _ = triangulate(ring)
-        out["interior"] = {"walls": (np.array(iv, np.float32), np.array(ii, np.uint32)),
-                           "floor": _flat(ring, tris, 0.02, 2.0, up=True),
-                           "ceiling": _flat(ring, tris, band_top, 6.0, up=False)}
-        out["wall_edges"] = np.array(solid, dtype=np.float64) if solid else np.zeros((0, 4))
-    return out
+    return {"walls": _arrays(walls), "doors": report}
 
 
 def _plinth_walls(outer, lift, tile_w, floor_h):
     v, idx, s = [], [], 0.0
-    for p0, p1, L, _, n in ring_edges(_clockwise(outer)):
-        _quad(v, idx, p0, p1, 0.0, lift, n, s / tile_w, (s + L) / tile_w, 0.0, lift / floor_h)
-        s += L
+    for p0, p1, length, _, n in ring_edges(_clockwise(outer)):
+        _quad(v, idx, p0, p1, 0.0, lift, n, s / tile_w, (s + length) / tile_w, 0.0, lift / floor_h)
+        s += length
     return np.array(v, np.float32), np.array(idx, np.uint32)
 
 
@@ -394,46 +388,42 @@ def _raised(mesh, dy):
 
 def extrude_arrays(outer, holes, height, tile_w=10.8, floor_h=3.6, roof_tile=6.0,
                    kind_of_side=None, default_kind="main", roof_only=False, base=0.0,
-                   ground_kind=None, doors=None, enterable=False, lift=0.0, plinth=None, recess=None,
+                   ground_kind=None, doors=None, lift=0.0, plinth=None, recess=None,
                    kind_of_edge=None):
     outer = clean_ring(outer)
     holes = [clean_ring(h) for h in (holes or []) if len(h) >= 3]
     if len(outer) < 3:
         raise ValueError("Outer ring must contain at least three vertices")
 
-    extra = {"interior": None, "wall_edges": None, "doors": []}
+    door_report = []
     if roof_only:
         walls = {}
-    elif (ground_kind or doors or enterable) and base == 0:
-        g = build_walls_ground(outer, height, tile_w, floor_h, default_kind, ground_kind or default_kind,
-                               kind_of_side, doors, interior=enterable, recess=recess,
-                               kind_of_edge=kind_of_edge)
-        walls = g["walls"]
-        extra = {k: g[k] for k in extra}
+    elif (ground_kind or doors) and base == 0:
+        ground = build_walls_ground(outer, height, tile_w, floor_h, default_kind, ground_kind or default_kind,
+                                    kind_of_side, doors, recess=recess, kind_of_edge=kind_of_edge)
+        walls, door_report = ground["walls"], ground["doors"]
     else:
         walls = build_walls(outer, holes, height, tile_w, floor_h, kind_of_side, default_kind, base=base,
                             recess=recess, kind_of_edge=kind_of_edge)
 
-    rv, ri, forced = build_roof(outer, height, roof_tile, both_faces=roof_only)
+    roof_v, roof_i, forced = build_roof(outer, height, roof_tile, both_faces=roof_only)
     bottom = build_underside(outer, base, roof_tile) if (base > 0 and not roof_only) else None
-    res = {"walls": walls, "roof": (rv, ri), "bottom": bottom, "forced": forced,
-           "holes_ignored": bool(holes), "lift": float(lift), **extra}
+    res = {"walls": walls, "roof": (roof_v, roof_i), "bottom": bottom, "forced": forced,
+           "holes_ignored": bool(holes), "lift": float(lift), "doors": door_report}
 
     if lift:
         res["walls"] = {k: _raised(m, lift) for k, m in res["walls"].items()}
         res["roof"] = _raised(res["roof"], lift)
         if res["bottom"] is not None:
             res["bottom"] = _raised(res["bottom"], lift)
-        if res["interior"] is not None:
-            res["interior"] = {k: _raised(m, lift) for k, m in res["interior"].items()}
         if plinth is None:
             plinth = base == 0 and not roof_only
         if plinth:
-            pk = ground_kind or default_kind
-            pv, pi = _plinth_walls(outer, lift, tile_w, floor_h)
-            if pk in res["walls"]:
-                v0, i0 = res["walls"][pk]
-                res["walls"][pk] = (np.vstack([v0, pv]), np.concatenate([i0, pi + len(v0)]))
+            plinth_kind = ground_kind or default_kind
+            plinth_v, plinth_i = _plinth_walls(outer, lift, tile_w, floor_h)
+            if plinth_kind in res["walls"]:
+                v0, i0 = res["walls"][plinth_kind]
+                res["walls"][plinth_kind] = (np.vstack([v0, plinth_v]), np.concatenate([i0, plinth_i + len(v0)]))
             else:
-                res["walls"][pk] = (pv, pi)
+                res["walls"][plinth_kind] = (plinth_v, plinth_i)
     return res

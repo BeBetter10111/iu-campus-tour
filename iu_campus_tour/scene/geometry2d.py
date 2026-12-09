@@ -2,8 +2,11 @@ import numpy as np
 
 
 def rings_to_edges(rings):
-    edges = [np.hstack([r, np.roll(r, -1, axis=0)])
-             for r in (np.asarray(ring, dtype=np.float64) for ring in rings) if len(r) >= 2]
+    edges = []
+    for ring in rings:
+        points = np.asarray(ring, dtype=np.float64)
+        if len(points) >= 2:
+            edges.append(np.hstack([points, np.roll(points, -1, axis=0)]))
     return np.vstack(edges) if edges else np.zeros((0, 4))
 
 
@@ -22,12 +25,12 @@ def nearest_on_edges(px, pz, edges):
         return np.inf, px, pz
     x0, z0, x1, z1 = edges.T
     abx, abz = x1 - x0, z1 - z0
-    denom = np.maximum(abx * abx + abz * abz, 1e-12)
-    t = np.clip(((px - x0) * abx + (pz - z0) * abz) / denom, 0.0, 1.0)
+    length_sq = np.maximum(abx * abx + abz * abz, 1e-12)
+    t = np.clip(((px - x0) * abx + (pz - z0) * abz) / length_sq, 0.0, 1.0)
     cx, cz = x0 + t * abx, z0 + t * abz
-    d2 = (px - cx) ** 2 + (pz - cz) ** 2
-    k = int(np.argmin(d2))
-    return float(np.sqrt(d2[k])), float(cx[k]), float(cz[k])
+    dist_sq = (px - cx) ** 2 + (pz - cz) ** 2
+    k = int(np.argmin(dist_sq))
+    return float(np.sqrt(dist_sq[k])), float(cx[k]), float(cz[k])
 
 
 def dist_to_edges(px, pz, edges):
@@ -56,9 +59,9 @@ def dist_points_edges(pts, edges):
         return np.full(len(pts), np.inf)
     x0, z0, x1, z1 = edges.T
     abx, abz = x1 - x0, z1 - z0
-    denom = np.maximum(abx * abx + abz * abz, 1e-12)
+    length_sq = np.maximum(abx * abx + abz * abz, 1e-12)
     px, pz = pts[:, 0:1], pts[:, 1:2]
-    t = np.clip(((px - x0) * abx + (pz - z0) * abz) / denom, 0.0, 1.0)
+    t = np.clip(((px - x0) * abx + (pz - z0) * abz) / length_sq, 0.0, 1.0)
     cx, cz = x0 + t * abx, z0 + t * abz
     return np.sqrt(((px - cx) ** 2 + (pz - cz) ** 2).min(axis=1))
 

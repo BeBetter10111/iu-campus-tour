@@ -14,17 +14,20 @@ from OpenGL.GL import (
 
 _TEX_MAX_ANISOTROPY = 0x84FE
 _MAX_TEX_MAX_ANISOTROPY = 0x84FF
+MAX_ANISOTROPY = 8.0
+
 
 class Texture:
+
     def __init__(self, data):
         data = np.ascontiguousarray(data, dtype=np.uint8)
-        h, w = data.shape[:2]
-        self.width, self.height = w, h
+        height, width = data.shape[:2]
+        self.width, self.height = width, height
 
         self.id = glGenTextures(1)
         glBindTexture(GL_TEXTURE_2D, self.id)
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, data)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, data)
 
         glGenerateMipmap(GL_TEXTURE_2D)
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR)
@@ -33,8 +36,8 @@ class Texture:
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT)
 
         try:
-            max_aniso = glGetFloatv(_MAX_TEX_MAX_ANISOTROPY)
-            glTexParameterf(GL_TEXTURE_2D, _TEX_MAX_ANISOTROPY, min(8.0, float(max_aniso)))
+            driver_max = glGetFloatv(_MAX_TEX_MAX_ANISOTROPY)
+            glTexParameterf(GL_TEXTURE_2D, _TEX_MAX_ANISOTROPY, min(MAX_ANISOTROPY, float(driver_max)))
         except Exception:
             pass
 
@@ -62,6 +65,7 @@ class Texture:
 
 
 class Cubemap:
+
     FACE_NAMES = ("right", "left", "top", "bottom", "front", "back")
 
     def __init__(self, faces):
@@ -70,8 +74,8 @@ class Cubemap:
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1)
         for i, face in enumerate(faces):
             face = np.ascontiguousarray(face, dtype=np.uint8)
-            h, w = face.shape[:2]
-            glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB, w, h, 0,
+            height, width = face.shape[:2]
+            glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X + i, 0, GL_RGB, width, height, 0,
                          GL_RGB, GL_UNSIGNED_BYTE, face)
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
         glTexParameteri(GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
@@ -83,9 +87,9 @@ class Cubemap:
     def load_or_procedural(cls, folder):
         faces = []
         for name in cls.FACE_NAMES:
-            path = next((p for p in (folder / f"{name}.jpg", folder / f"{name}.png") if p.exists()), None)
+            candidates = (folder / f"{name}.jpg", folder / f"{name}.png")
+            path = next((p for p in candidates if p.exists()), None)
             if path is None:
-                print(f"[Skybox] Missing '{name}' in {folder} -> using procedural sky")
                 return cls.procedural()
             faces.append(np.asarray(Image.open(path).convert("RGB")))
         return cls(faces)
@@ -93,17 +97,24 @@ class Cubemap:
     @classmethod
     def procedural(cls, size=256, zenith=(0.25, 0.50, 0.90),
                    horizon=(0.75, 0.88, 0.97), ground=(0.45, 0.42, 0.38)):
-        zen, hor, gnd = (np.array(c, dtype=np.float32) for c in (zenith, horizon, ground))
-        rows = np.arange(size, dtype=np.float32)
-        e = (0.5 - (rows + 0.5) / size) * 2.0
-        up, down = np.clip(e, 0, 1)[:, None], np.clip(-e, 0, 1)[:, None]
-        col = hor + (zen - hor) * up
-        col = col + (gnd - col) * down
-        side = np.repeat(col[:, None, :], size, axis=1)
-        top = np.broadcast_to(zen, (size, size, 3))
-        bottom = np.broadcast_to(gnd, (size, size, 3))
-        faces = [side, side, top, bottom, side, side]
-        return cls([(f * 255).astype(np.uint8) for f in faces])
+        zenith_rgb, horizon_rgb, ground_rgb = (np.array(c, dtype=np.float32) for c in (zenith, horizon, ground))
+
+        coords = (np.arange(size, dtype=np.float32) + 0.5) / size * 2.0 - 1.0
+        s_coord, t_coord = np.meshgrid(coords, coords)
+        length = np.sqrt(1.0 + s_coord ** 2 + t_coord ** 2)
+
+        side_elevation = -t_coord / length
+        top_elevation = 1.0 / length
+
+        def shade(elevation):
+            above = np.clip(elevation, 0, 1)[..., None]
+            below = np.clip(-elevation, 0, 1)[..., None]
+            color = horizon_rgb + (zenith_rgb - horizon_rgb) * above
+            return color + (ground_rgb - color) * below
+
+        side = shade(side_elevation)
+        faces = [side, side, shade(top_elevation), shade(-top_elevation), side, side]
+        return cls([(face * 255).astype(np.uint8) for face in faces])
 
     def bind(self, unit=0):
         glActiveTexture(GL_TEXTURE0 + unit)

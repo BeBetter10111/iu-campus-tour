@@ -15,10 +15,17 @@ uniform float uSpecular;
 uniform float uShininess;
 uniform int   uBlinn;
 uniform int   uShadowsOn;
+uniform float uShadowStrength;    
 uniform float uShadowTexel;
 uniform float uNormalOffset;
 uniform float uBias;
 uniform int   uDebug;
+
+#define MAX_LAMPS 24
+uniform vec3  uLampPos[MAX_LAMPS];
+uniform int   uLampCount;
+uniform float uLampStrength;
+const vec3 LAMP_COLOR = vec3(1.0, 0.82, 0.55);
 
 out vec4 FragColor;
 
@@ -73,9 +80,25 @@ void main() {
     float shadow = 1.0;
     float coverage = 1.0;
     if (uShadowsOn == 1 && NdotL > 0.0) {
-        shadow = shadowFactor(vWorldPos, N, NdotL, coverage);
+        shadow = mix(1.0, shadowFactor(vWorldPos, N, NdotL, coverage), uShadowStrength);
     }
     vec3 color = ambient + shadow * (diffuse + specular);
+
+    if (uLampStrength > 0.0) {
+        vec3 lamp = vec3(0.0);
+        float glow = 0.0;
+        for (int i = 0; i < uLampCount; i++) {
+            vec3 d = uLampPos[i] - vWorldPos;
+            float dist = max(length(d), 1e-3);
+            vec3 Ld = d / dist;
+            if (dist < 0.45 && N.y < -0.5) glow = 1.0;
+            float cone = smoothstep(0.45, 0.85, Ld.y);
+            float att = (1.0 - smoothstep(10.0, 16.0, dist)) / (1.0 + 0.04 * dist * dist);
+            lamp += LAMP_COLOR * (max(dot(N, Ld), 0.0) * cone * att);
+        }
+        color += uLampStrength * 2.2 * lamp * albedo;
+        color = mix(color, vec3(1.0, 0.93, 0.75) * 1.4, glow * uLampStrength);
+    }
 
     if (uDebug == 1)      color = vec3(shadow) * mix(vec3(1.0, 0.2, 0.2), vec3(1.0), coverage);
     else if (uDebug == 2) color = N * 0.5 + 0.5;

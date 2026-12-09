@@ -19,12 +19,13 @@ class Timer:
             wait = 1.0 / fps_cap - (time.perf_counter() - self._last)
             if wait > 0:
                 time.sleep(wait)
+
         now = time.perf_counter()
-        raw, self._last = now - self._last, now
-        self.dt = min(raw, self.max_dt)
+        raw_dt, self._last = now - self._last, now
+        self.dt = min(raw_dt, self.max_dt)
         self.total += self.dt
 
-        self._acc += raw
+        self._acc += raw_dt
         self._frames += 1
         self.fps_updated = self._acc >= self.fps_interval
         if self.fps_updated:

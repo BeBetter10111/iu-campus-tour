@@ -1,12 +1,13 @@
 from pathlib import Path
 import re
+
 import numpy as np
 from OpenGL.GL import (
     glCreateShader, glShaderSource, glCompileShader, glGetShaderiv, glGetShaderInfoLog,
-    glCreateProgram, glAttachShader, glLinkProgram, glGetProgramiv, glGetProgramInfoLog,
+    glCreateProgram, glAttachShader, glLinkProgram,
     glDeleteShader, glUniformMatrix3fv, glUseProgram, glGetUniformLocation,
-    glUniformMatrix4fv, glUniform3f, glUniform4f, glUniform1f, glUniform1i,
-    GL_VERTEX_SHADER, GL_FRAGMENT_SHADER, GL_COMPILE_STATUS, GL_LINK_STATUS, GL_TRUE,
+    glUniformMatrix4fv, glUniform3f, glUniform3fv, glUniform4f, glUniform1f, glUniform1i,
+    GL_VERTEX_SHADER, GL_FRAGMENT_SHADER, GL_COMPILE_STATUS, GL_TRUE,
 )
 
 SHADER_DIR = Path(__file__).resolve().parent.parent / "assets" / "shaders"
@@ -15,14 +16,14 @@ SHADER_DIR = Path(__file__).resolve().parent.parent / "assets" / "shaders"
 class Shader:
 
     def __init__(self, vert_src, frag_src):
-        vs = self._compile(GL_VERTEX_SHADER, vert_src)
-        fs = self._compile(GL_FRAGMENT_SHADER, frag_src)
+        vertex = self._compile(GL_VERTEX_SHADER, vert_src)
+        fragment = self._compile(GL_FRAGMENT_SHADER, frag_src)
         self.program = glCreateProgram()
-        glAttachShader(self.program, vs)
-        glAttachShader(self.program, fs)
+        glAttachShader(self.program, vertex)
+        glAttachShader(self.program, fragment)
         glLinkProgram(self.program)
-        glDeleteShader(vs)
-        glDeleteShader(fs)
+        glDeleteShader(vertex)
+        glDeleteShader(fragment)
         self._uniforms = {}
 
     @classmethod
@@ -34,20 +35,20 @@ class Shader:
     def _compile(kind, source):
         source = source.encode("ascii", "ignore").decode("ascii")
 
-        sh = glCreateShader(kind)
-        glShaderSource(sh, source)
-        glCompileShader(sh)
-        if not glGetShaderiv(sh, GL_COMPILE_STATUS):
-            log = glGetShaderInfoLog(sh).decode(errors="ignore")
+        shader = glCreateShader(kind)
+        glShaderSource(shader, source)
+        glCompileShader(shader)
+        if not glGetShaderiv(shader, GL_COMPILE_STATUS):
+            log = glGetShaderInfoLog(shader).decode(errors="ignore")
             lines = source.splitlines()
             context = ""
-            for num in re.findall(r"\d+:(\d+)", log):
-                n = int(num)
+            for line_number in re.findall(r"\d+:(\d+)", log):
+                n = int(line_number)
                 if 1 <= n <= len(lines):
                     context += f"\n  line {n}: {lines[n - 1].strip()}"
             kind_name = "VERTEX" if kind == GL_VERTEX_SHADER else "FRAGMENT"
             raise RuntimeError(f"{kind_name} shader compile error:\n{log}{context}")
-        return sh
+        return shader
 
     def use(self):
         glUseProgram(self.program)
@@ -63,7 +64,19 @@ class Shader:
     def set_mat3(self, name, m):
         glUniformMatrix3fv(self._loc(name), 1, GL_TRUE, np.ascontiguousarray(m, dtype=np.float32))
 
-    def set_vec3(self, name, x, y, z): glUniform3f(self._loc(name), x, y, z)
-    def set_vec4(self, name, x, y, z, w): glUniform4f(self._loc(name), x, y, z, w)
-    def set_float(self, name, v): glUniform1f(self._loc(name), v)
-    def set_int(self, name, v): glUniform1i(self._loc(name), v)
+    def set_vec3(self, name, x, y, z):
+        glUniform3f(self._loc(name), x, y, z)
+
+    def set_vec4(self, name, x, y, z, w):
+        glUniform4f(self._loc(name), x, y, z, w)
+
+    def set_float(self, name, v):
+        glUniform1f(self._loc(name), v)
+
+    def set_int(self, name, v):
+        glUniform1i(self._loc(name), v)
+
+    def set_vec3_array(self, name, arr):
+        arr = np.ascontiguousarray(arr, dtype=np.float32).reshape(-1, 3)
+        if len(arr):
+            glUniform3fv(self._loc(name), len(arr), arr)

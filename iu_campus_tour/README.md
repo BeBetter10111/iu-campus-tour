@@ -4,12 +4,10 @@
 Lê Hồ Chí Hải – ITCSIU24025 · International University, VNU-HCM
 
 A 3D virtual tour of the International University campus, written in Python with modern OpenGL 3.3
-(core profile, GLSL shaders) on top of pygame-ce. Building footprints and roads come from OpenStreetMap
-(`assets/data/campus_osm.json`) and are extruded into textured 3D buildings at start-up.
+on top of pygame-ce. Building footprints and roads come from OpenStreetMap
+and are extruded into textured 3D buildings at start-up.
 
-Visitors can walk around the campus freely (first-person, with collision, jumping and a fly mode), or
-follow an automatic guided tour that moves along a Catmull-Rom spline, stops at key buildings and shows
-information about them. A day/night cycle moves the sun, which casts real-time shadows (shadow mapping),
+Visitors can walk around the campus freely , or follow an automatic guided tour, stops at key buildings and shows information about them. A day/night cycle moves the sun, which casts real-time shadows,
 while cars and pedestrians move along the roads.
 
 ## Requirements
@@ -30,9 +28,6 @@ python -m venv .venv
 .\.venv\Scripts\python.exe main.py
 ```
 
-Once the dependencies are installed, run only the last command. In VS Code, open the workspace
-root and press **F5** with **Run IU Campus Tour** selected to use the same virtual environment.
-
 ### macOS or Linux
 
 ```bash
@@ -40,8 +35,6 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 .venv/bin/python main.py
 ```
-
-The campus is generated at startup. Allow about 20 seconds for the menu to appear.
 
 ## Controls
 
@@ -68,20 +61,9 @@ The campus is generated at startup. Allow about 20 seconds for the menu to appea
 | ENTER | Leave the current stop now (otherwise the tour continues after 7 s) |
 | + / - | Change tour speed |
 
-### Both modes
-| Key | Function |
-|---|---|
-| T | Pause / resume the day-night cycle |
-| B | Switch specular model: Phong ↔ Blinn-Phong |
-| N | Shadows on/off |
-| F2 | Debug view: normal → shadow factor → normals |
-| F3 | Info overlay (FPS, position, heading, time) |
-| M / ESC | Return to the menu |
-
-The day/night cycle runs automatically (one full day = 5 minutes).
 
 ## What visitors see
-* **Guided tour stops:** the tour halts at each of its 5 stops for `TOUR_STOP_SECONDS` (7 s), turns
+* **Guided tour stops:** the tour halts at each of its 5 stops for 7s, turns
   towards the main building and shows an information panel (name, floors, what is inside).
 * **Building labels:** while the tour is walking, the building in front of the camera is named on
   screen with a one-line description.

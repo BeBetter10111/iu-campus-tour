@@ -13,7 +13,10 @@ class CatmullRomPath:
 
     def _control_points(self, i):
         n = len(self.points)
-        wrap = (lambda k: k % n) if self.closed else (lambda k: min(max(k, 0), n - 1))
+
+        def wrap(k):
+            return k % n if self.closed else min(max(k, 0), n - 1)
+
         return tuple(self.points[wrap(k)] for k in (i - 1, i, i + 1, i + 2))
 
     def point_at_u(self, u):
@@ -33,16 +36,19 @@ class CatmullRomPath:
             + (-P0 + 3.0 * P1 - 3.0 * P2 + P3) * t3
         )
 
-    def _build_length_table(self, k):
-        k = max(1, int(k))
-        self.u_samples = np.linspace(0.0, self.n_segments, self.n_segments * k + 1)
-        pts = np.array([self.point_at_u(u) for u in self.u_samples], dtype=np.float32)
-        seg = np.linalg.norm(np.diff(pts, axis=0), axis=1)
-        self.cum_len = np.concatenate(([0.0], np.cumsum(seg)))
+    def _build_length_table(self, samples_per_segment):
+        samples_per_segment = max(1, int(samples_per_segment))
+        self.u_samples = np.linspace(0.0, self.n_segments, self.n_segments * samples_per_segment + 1)
+        points = np.array([self.point_at_u(u) for u in self.u_samples], dtype=np.float32)
+        step_lengths = np.linalg.norm(np.diff(points, axis=0), axis=1)
+        self.cum_len = np.concatenate(([0.0], np.cumsum(step_lengths)))
         self.total_length = float(self.cum_len[-1])
 
     def point_at_distance(self, s):
         s = float(s)
-        s = s % self.total_length if self.closed else min(max(s, 0.0), self.total_length)
+        if self.closed:
+            s = s % self.total_length
+        else:
+            s = min(max(s, 0.0), self.total_length)
         u = np.interp(s, self.cum_len, self.u_samples)
         return self.point_at_u(u)

@@ -65,25 +65,15 @@ class CachedTextTests(unittest.TestCase):
         first.delete.assert_called_once()
 
 
-class MenuNavigationTests(unittest.TestCase):
+class MenuTests(unittest.TestCase):
     def setUp(self):
         self.menu = MenuUI(Mock())
         self.menu.set_items([("free", "1"), ("tour", "2"), ("quit", "3")])
 
-    def test_keyboard_wraps(self):
-        self.menu.move(-1)
-        self.assertEqual(self.menu.selected_id(), "quit")
-        self.menu.move(1)
-        self.assertEqual(self.menu.selected_id(), "free")
-
-    def test_mouse_hit_and_hover(self):
+    def test_mouse_hit(self):
         self.menu.rects = [(100, 100, 200, 50), (100, 160, 200, 50), (100, 220, 200, 50)]
-        self.assertEqual(self.menu.hit(150, 180), 1)
+        self.assertEqual(self.menu.hit(150, 180), "tour")
         self.assertIsNone(self.menu.hit(10, 10))
-        self.menu.hover(150, 240)
-        self.assertEqual(self.menu.selected_id(), "quit")
-        self.menu.hover(10, 10)
-        self.assertEqual(self.menu.selected_id(), "quit")
 
 
 if __name__ == "__main__":

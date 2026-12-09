@@ -1,9 +1,9 @@
 import numpy as np
 from OpenGL.GL import (
     glGenTextures, glBindTexture, glTexImage2D, glTexParameteri, glTexParameterfv,
-    glGenFramebuffers, glBindFramebuffer, glFramebufferTexture2D, glCheckFramebufferStatus,
+    glGenFramebuffers, glBindFramebuffer, glFramebufferTexture2D,
     glDrawBuffer, glReadBuffer, glViewport, glClear, glCullFace, glActiveTexture,
-    GL_TEXTURE_2D, GL_TEXTURE0, GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_FRAMEBUFFER_COMPLETE,
+    GL_TEXTURE_2D, GL_TEXTURE0, GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
     GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT24, GL_FLOAT, GL_NONE,
     GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T,
     GL_TEXTURE_BORDER_COLOR, GL_NEAREST, GL_CLAMP_TO_BORDER,

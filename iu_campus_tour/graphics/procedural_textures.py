@@ -31,46 +31,45 @@ CONCRETE_TILE = 4.0
 SIDEWALK_TILE = 2.0
 
 
-def _load_image(name, mode, tag=None):
+def _load_image(name, mode):
     for ext in (".png", ".jpg"):
         path = config.TEXTURE_DIR / f"{name}{ext}"
         if path.exists():
             img = Image.open(path).convert(mode).convert("RGBA")
-            if tag:
-                print(f"[{tag}] {name.split('_', 1)[1]}: using real image {path.name}")
             return np.asarray(img.transpose(Image.Transpose.FLIP_TOP_BOTTOM))
     return None
-
 
 
 def _px(m):
     return int(round(m * PX_PER_M))
 
 
+def _rect_px(cx, cy, w, h):
+    floor_px = _px(FLOOR_H)
+    return (_px(cx - w / 2), floor_px - _px(cy + h / 2), _px(cx + w / 2), floor_px - _px(cy - h / 2))
+
+
 def _window(d, cx, cy, w, h, glass=GLASS, frame=FRAME, surround=None, surround_pad=0.35):
-    H = _px(FLOOR_H)
-
-    def box(w_, h_):
-        return (_px(cx - w_ / 2), H - _px(cy + h_ / 2), _px(cx + w_ / 2), H - _px(cy - h_ / 2))
-
+    floor_px = _px(FLOOR_H)
     if surround:
-        d.rectangle(box(w + 2 * surround_pad, h + 2 * surround_pad), fill=surround)
-    d.rectangle(box(w, h), fill=frame)
-    d.rectangle(box(w - 0.18, h - 0.18), fill=glass)
-    d.line((_px(cx - w / 2 + 0.09), H - _px(cy), _px(cx + w / 2 - 0.09), H - _px(cy)), fill=frame, width=2)
+        d.rectangle(_rect_px(cx, cy, w + 2 * surround_pad, h + 2 * surround_pad), fill=surround)
+    d.rectangle(_rect_px(cx, cy, w, h), fill=frame)
+    d.rectangle(_rect_px(cx, cy, w - 0.18, h - 0.18), fill=glass)
+    d.line((_px(cx - w / 2 + 0.09), floor_px - _px(cy), _px(cx + w / 2 - 0.09), floor_px - _px(cy)),
+           fill=frame, width=2)
 
 
 RECESS_DEPTH = 0.30
 WINDOW_LAYOUTS = {
-    "maroon": {"cy": FLOOR_H * 0.52, "w": 1.5, "h": 1.4, "surround": WHITE, "reveal": WHITE},
-    "white":  {"cy": FLOOR_H * 0.50, "w": 1.7, "h": 1.25, "surround": None, "reveal": WHITE},
-    "plain":  {"cy": FLOOR_H * 0.52, "w": 1.3, "h": 1.1, "surround": None, "reveal": BEIGE},
+    "maroon":  {"cy": FLOOR_H * 0.52, "w": 1.5, "h": 1.4, "surround": WHITE, "reveal": WHITE},
+    "white":   {"cy": FLOOR_H * 0.50, "w": 1.7, "h": 1.25, "surround": None, "reveal": WHITE},
+    "plain":   {"cy": FLOOR_H * 0.52, "w": 1.3, "h": 1.1, "surround": None, "reveal": BEIGE},
     "iu_grid": {"cy": FLOOR_H * 0.50, "w": 1.9, "h": 1.7, "surround": None, "reveal": WHITE},
     "iu_wing": {"cy": FLOOR_H * 0.50, "w": 1.7, "h": 1.5, "surround": None, "reveal": WHITE},
 }
 _WINDOW_CENTERS = tuple((i + 0.5) * FLOOR_H for i in range(3))
-_NO_WINDOWS = {"roof", "white_plain", "interior_ceiling", "fence", "stair", "stone", "interior_floor",
-               "concrete", "interior_wall", "iu_tower", "iu_crown", "iu_glass", "iu_sign", "iu_logo"}
+_NO_WINDOWS = {"roof", "white_plain", "fence", "stair", "stone",
+               "concrete", "iu_tower", "iu_crown", "iu_glass", "iu_sign", "iu_logo"}
 
 
 def _layout_key(kind):
@@ -83,28 +82,27 @@ def window_layout(kind):
     key = _layout_key(kind)
     if key is None or any((config.TEXTURE_DIR / f"facade_{kind}{ext}").exists() for ext in (".png", ".jpg")):
         return None
-    L = WINDOW_LAYOUTS[key]
-    return {"centers": _WINDOW_CENTERS, "cy": L["cy"], "w": L["w"], "h": L["h"],
+    layout = WINDOW_LAYOUTS[key]
+    return {"centers": _WINDOW_CENTERS, "cy": layout["cy"], "w": layout["w"], "h": layout["h"],
             "depth": RECESS_DEPTH, "reveal_kind": f"reveal_{key}"}
 
 
 def _box(d, cx, cy, w, h, fill):
-    H = _px(FLOOR_H)
-    d.rectangle((_px(cx - w / 2), H - _px(cy + h / 2), _px(cx + w / 2), H - _px(cy - h / 2)), fill=fill)
+    d.rectangle(_rect_px(cx, cy, w, h), fill=fill)
 
 
 def _iu_windows(d, key, panel=None):
-    L = WINDOW_LAYOUTS[key]
+    layout = WINDOW_LAYOUTS[key]
     for cx in _WINDOW_CENTERS:
         if panel:
-            _box(d, cx, L["cy"], L["w"] + 2 * panel[0], L["h"] + 2 * panel[1], WHITE)
-        _window(d, cx, L["cy"], L["w"], L["h"], glass=IU_GLASS, frame=IU_FRAME)
+            _box(d, cx, layout["cy"], layout["w"] + 2 * panel[0], layout["h"] + 2 * panel[1], WHITE)
+        _window(d, cx, layout["cy"], layout["w"], layout["h"], glass=IU_GLASS, frame=IU_FRAME)
 
 
 def _iu_glass():
     W = H = _px(FLOOR_H)
-    t = np.linspace(1.08, 0.82, H)[:, None, None]
-    rgb = np.array(IU_GLASS, float)[None, None, :] * t * np.ones((1, W, 1))
+    brightness = np.linspace(1.08, 0.82, H)[:, None, None]
+    rgb = np.array(IU_GLASS, float)[None, None, :] * brightness * np.ones((1, W, 1))
     img = Image.fromarray(np.clip(rgb, 0, 255).astype(np.uint8))
     d = ImageDraw.Draw(img)
     for k in range(4):
@@ -143,9 +141,9 @@ def _iu_logo():
 
 
 def _three_windows(d, key):
-    L = WINDOW_LAYOUTS[key]
+    layout = WINDOW_LAYOUTS[key]
     for cx in _WINDOW_CENTERS:
-        _window(d, cx, L["cy"], L["w"], L["h"], surround=L["surround"])
+        _window(d, cx, layout["cy"], layout["w"], layout["h"], surround=layout["surround"])
 
 
 def _make(kind):
@@ -153,28 +151,18 @@ def _make(kind):
     solid = {
         "roof": ((_px(6), _px(6)), ROOF),
         "white_plain": ((W, H), WHITE),
-        "interior_ceiling": ((_px(6), _px(6)), (246, 245, 242)),
         "fence": ((16, 16), (88, 94, 102)),
         "stair": ((16, 16), (234, 233, 229)),
     }
     if kind in solid:
         return Image.new("RGB", *solid[kind])
     if kind.startswith("reveal_"):
-        L = WINDOW_LAYOUTS.get(kind[len("reveal_"):], WINDOW_LAYOUTS["plain"])
-        return Image.new("RGB", (16, 16), tuple(int(c * 0.92) for c in L["reveal"]))
+        layout = WINDOW_LAYOUTS.get(kind[len("reveal_"):], WINDOW_LAYOUTS["plain"])
+        return Image.new("RGB", (16, 16), tuple(int(c * 0.92) for c in layout["reveal"]))
     if kind == "stone":
         rng = np.random.default_rng(31)
-        return Image.fromarray(np.clip(np.array([176, 172, 164]) + rng.normal(0, 6, (64, 64, 3)), 0, 255).astype(np.uint8))
-    if kind == "interior_floor":
-        size = _px(2)
-        img = Image.new("RGB", (size, size), (204, 202, 196))
-        d = ImageDraw.Draw(img)
-        step = size // 4
-        for k in range(4):
-            d.line((k * step, 0, k * step, size), fill=(166, 164, 158), width=2)
-            d.line((0, k * step, size, k * step), fill=(166, 164, 158), width=2)
-        return img
-
+        noise = rng.normal(0, 6, (64, 64, 3))
+        return Image.fromarray(np.clip(np.array([176, 172, 164]) + noise, 0, 255).astype(np.uint8))
     if kind == "iu_glass":
         return _iu_glass()
     if kind == "iu_sign":
@@ -183,7 +171,7 @@ def _make(kind):
         return _iu_logo()
 
     background = {"iu_grid": IU_RED, "iu_tower": IU_RED, "iu_crown": IU_RED, "iu_wing": WHITE,
-                  "maroon": MAROON, "white": WHITE, "concrete": CONCRETE, "interior_wall": (238, 236, 230)}
+                  "maroon": MAROON, "white": WHITE, "concrete": CONCRETE}
     img = Image.new("RGB", (W, H), background.get(kind, BEIGE))
     d = ImageDraw.Draw(img)
     if kind == "maroon":
@@ -194,9 +182,9 @@ def _make(kind):
     elif kind == "iu_grid":
         _iu_windows(d, "iu_grid", panel=(0.55, 0.45))
     elif kind == "iu_wing":
-        L = WINDOW_LAYOUTS["iu_wing"]
-        cx = _WINDOW_CENTERS[2] - L["w"] / 2 - 0.75
-        _box(d, cx, L["cy"], 1.2, L["h"], IU_RED)
+        layout = WINDOW_LAYOUTS["iu_wing"]
+        cx = _WINDOW_CENTERS[2] - layout["w"] / 2 - 0.75
+        _box(d, cx, layout["cy"], 1.2, layout["h"], IU_RED)
         _iu_windows(d, "iu_wing")
     elif kind == "iu_tower":
         d.rectangle((0, H - _px(0.12), W, H), fill=IU_RED_DARK)
@@ -205,8 +193,6 @@ def _make(kind):
             _box(d, cx, 2.25, 2.9, 1.9, (52, 54, 60))
     elif kind == "concrete":
         d.rectangle((0, H - _px(0.2), W, H), fill=(120, 120, 116))
-    elif kind == "interior_wall":
-        d.rectangle((0, H - _px(0.14), W, H), fill=(196, 192, 184))
     else:
         _three_windows(d, "plain")
     return img
@@ -217,22 +203,21 @@ _cache = {}
 
 def facade_texture(kind="plain"):
     if kind not in _cache:
-        arr = _load_image(f"facade_{kind}", "RGB", "Facade")
+        arr = _load_image(f"facade_{kind}", "RGB")
         if arr is None:
             arr = np.asarray(_make(kind).convert("RGBA").transpose(Image.Transpose.FLIP_TOP_BOTTOM))
         _cache[kind] = Texture(arr)
     return _cache[kind]
 
 
-
 def _periodic_noise(size, beta, rng):
-    f = np.fft.fft2(rng.standard_normal((size, size)))
+    spectrum = np.fft.fft2(rng.standard_normal((size, size)))
     fx = np.fft.fftfreq(size)[:, None]
     fy = np.fft.fftfreq(size)[None, :]
-    r = np.sqrt(fx ** 2 + fy ** 2)
-    r[0, 0] = 1.0
-    n = np.real(np.fft.ifft2(f / r ** beta))
-    return (n - n.mean()) / (n.std() + 1e-9)
+    freq = np.sqrt(fx ** 2 + fy ** 2)
+    freq[0, 0] = 1.0
+    noise = np.real(np.fft.ifft2(spectrum / freq ** beta))
+    return (noise - noise.mean()) / (noise.std() + 1e-9)
 
 
 def _to_rgba(rgb):
@@ -242,10 +227,11 @@ def _to_rgba(rgb):
 
 def grass_array(size=512, seed=7):
     rng = np.random.default_rng(seed)
-    big, mid, fine = (_periodic_noise(size, b, rng) for b in (1.6, 1.0, 0.4))
+    big, mid, fine = (_periodic_noise(size, beta, rng) for beta in (1.6, 1.0, 0.4))
     base = np.array([80, 124, 58], dtype=np.float64)
     tint = np.array([14, 18, 10], dtype=np.float64)
-    rgb = base + big[..., None] * tint * 0.45 + mid[..., None] * tint * 0.35 + fine[..., None] * np.array([7, 9, 5])
+    rgb = (base + big[..., None] * tint * 0.45 + mid[..., None] * tint * 0.35
+           + fine[..., None] * np.array([7, 9, 5]))
     return _to_rgba(rgb)
 
 
@@ -257,12 +243,12 @@ def asphalt_array(size=256, marked=False, seed=11):
     img = _to_rgba(rgb)
     if marked:
         white = np.array([225, 225, 220, 255], np.uint8)
-        w = max(2, size // 64)
-        for u0 in (0.045, 0.955 - w / size):
-            c = int(u0 * size)
-            img[:, c:c + w] = white
-        c = size // 2 - w // 2
-        img[: int(size * 3 / 8), c:c + w] = white
+        line_w = max(2, size // 64)
+        for u0 in (0.045, 0.955 - line_w / size):
+            col = int(u0 * size)
+            img[:, col:col + line_w] = white
+        col = size // 2 - line_w // 2
+        img[: int(size * 3 / 8), col:col + line_w] = white
     return img
 
 
@@ -288,8 +274,8 @@ def paving_array(size=256, seed=5):
 
 def concrete_array(size=256, seed=3):
     rng = np.random.default_rng(seed)
-    rgb = np.array([150, 148, 142], dtype=np.float64) + _periodic_noise(size, 0.8, rng)[..., None] * 6 \
-        + _periodic_noise(size, 0.2, rng)[..., None] * 4
+    rgb = (np.array([150, 148, 142], dtype=np.float64) + _periodic_noise(size, 0.8, rng)[..., None] * 6
+           + _periodic_noise(size, 0.2, rng)[..., None] * 4)
     return _to_rgba(rgb)
 
 
@@ -307,8 +293,10 @@ def sidewalk_array(size=256, seed=9):
             d.rectangle((x0, y0, x0 + step, y0 + step), fill=base)
             light = (198 + shade, 128 + shade, 118 + shade)
             flip = (cx + cy) % 2
-            box = (x0 - step // 2, y0 - step // 2, x0 + step // 2, y0 + step // 2) if flip else \
-                  (x0 + step // 2, y0 + step // 2, x0 + step * 3 // 2, y0 + step * 3 // 2)
+            if flip:
+                box = (x0 - step // 2, y0 - step // 2, x0 + step // 2, y0 + step // 2)
+            else:
+                box = (x0 + step // 2, y0 + step // 2, x0 + step * 3 // 2, y0 + step * 3 // 2)
             d.arc(box, 0, 360, fill=light, width=2)
             inner = tuple(v + (step // 6 if k < 2 else -step // 6) for k, v in enumerate(box))
             d.arc(inner, 0, 360, fill=light, width=1)
@@ -325,10 +313,9 @@ _ground_cache = {}
 
 def ground_texture(kind):
     if kind not in _ground_cache:
-        arr = _load_image(f"ground_{kind}", "RGBA", "Ground")
+        arr = _load_image(f"ground_{kind}", "RGBA")
         _ground_cache[kind] = Texture(arr if arr is not None else _GROUND[kind]())
     return _ground_cache[kind]
-
 
 
 FOLIAGE_SHADES = 8
@@ -341,9 +328,9 @@ def foliage_array(size=128):
     rng = np.random.default_rng(21)
     img = np.zeros((size, size, 3))
     col_w = size // FOLIAGE_SHADES
-    vv = np.linspace(0.62, 1.12, size)[:, None]
+    brightness = np.linspace(0.62, 1.12, size)[:, None]
     for k, base in enumerate(_FOLIAGE_RGB):
-        block = np.array(base, float)[None, None, :] * vv[:, :, None] * np.ones((1, col_w, 1))
+        block = np.array(base, float)[None, None, :] * brightness[:, :, None] * np.ones((1, col_w, 1))
         block += rng.normal(0, 5, block.shape)
         img[:, k * col_w:(k + 1) * col_w] = block
     return _to_rgba(img)
@@ -351,8 +338,8 @@ def foliage_array(size=128):
 
 def trunk_array(size=32):
     rng = np.random.default_rng(22)
-    vv = np.linspace(0.75, 1.1, size)[:, None, None]
-    rgb = np.array([104, 76, 52], float)[None, None, :] * vv * np.ones((1, size, 1))
+    brightness = np.linspace(0.75, 1.1, size)[:, None, None]
+    rgb = np.array([104, 76, 52], float)[None, None, :] * brightness * np.ones((1, size, 1))
     return _to_rgba(rgb + rng.normal(0, 4, rgb.shape))
 
 

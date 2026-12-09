@@ -4,7 +4,6 @@
       "levels": 7,
       "facade": "maroon",
       "ground_facade": "white_plain",
-      "enterable": true,
       "doors": [
         {
           "at": [
@@ -38,7 +37,7 @@
             -57.4,
             18.5
           ],
-          "width": 6.0,
+          "width": 10.0,
           "stairs": {
             "width": 28.0
           }
@@ -239,7 +238,6 @@
       "levels": 7,
       "facade": "maroon",
       "ground_facade": "white_plain",
-      "enterable": true,
       "doors": [
         {
           "at": [
@@ -256,7 +254,7 @@
             -57.5,
             -31.97
           ],
-          "width": 6.0,
+          "width": 10.0,
           "stairs": {
             "width": 28.0
           }
@@ -499,7 +497,6 @@
       "levels": 7,
       "facade": "maroon",
       "ground_facade": "white_plain",
-      "enterable": true,
       "doors": [
         {
           "at": [
@@ -586,30 +583,6 @@
       "facade": "plain"
     }
   },
-  "connect": [
-    {
-      "between": [
-        "way/730124416",
-        "way/499419582"
-      ],
-      "at": [
-        -93.2,
-        -16.7
-      ],
-      "width": 4.0
-    },
-    {
-      "between": [
-        "way/259209294",
-        "way/499419582"
-      ],
-      "at": [
-        -93.3,
-        4.97
-      ],
-      "width": 4.0
-    }
-  ],
   "extra_buildings": [
     {
       "id": "manual/canteen_north_1",

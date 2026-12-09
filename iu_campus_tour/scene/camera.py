@@ -5,9 +5,12 @@ import config
 from graphics import math3d as m3d
 
 WORLD_UP = np.array([0.0, 1.0, 0.0], dtype=np.float32)
+PITCH_LIMIT = 89.0
+DEFAULT_FLY_SPEED_MULT = 2.0
 
 
 class FirstPersonCamera:
+
     def __init__(self, position=(0.0, config.EYE_HEIGHT, 8.0), yaw=-90.0, pitch=0.0):
         self.position = np.array(position, dtype=np.float32)
         self.yaw = yaw
@@ -26,12 +29,16 @@ class FirstPersonCamera:
 
     def process_mouse(self, dx, dy):
         self.yaw += dx * config.MOUSE_SENSITIVITY
-        self.pitch = max(-89.0, min(89.0, self.pitch - dy * config.MOUSE_SENSITIVITY))
+        self.pitch = max(-PITCH_LIMIT, min(PITCH_LIMIT, self.pitch - dy * config.MOUSE_SENSITIVITY))
         self._update_vectors()
 
     def _move(self, keys, dt, flying):
         speed = config.RUN_SPEED if keys[pygame.K_LSHIFT] else config.WALK_SPEED
-        forward = self.front if self.fly_mode else m3d.normalize([self.front[0], 0.0, self.front[2]])
+        if self.fly_mode:
+            forward = self.front
+        else:
+            forward = m3d.normalize([self.front[0], 0.0, self.front[2]])
+
         move = np.zeros(3, dtype=np.float32)
         if keys[pygame.K_w]:
             move += forward
@@ -46,13 +53,13 @@ class FirstPersonCamera:
                 move[1] += 1.0
             if keys[pygame.K_q] or keys[pygame.K_LCTRL]:
                 move[1] -= 1.0
-            speed *= getattr(config, "FLY_SPEED_MULT", 2.0)
+            speed *= getattr(config, "FLY_SPEED_MULT", DEFAULT_FLY_SPEED_MULT)
+
         length = np.linalg.norm(move)
         return move / length * speed * dt if length > 0 else move
 
     def get_move_delta(self, keys, dt):
         return self._move(keys, dt, flying=self.fly_mode)
-
 
     def get_view_matrix(self):
         return m3d.look_at(self.position, self.position + self.front, WORLD_UP)

@@ -2,10 +2,11 @@ import numpy as np
 
 F32 = np.float32
 
+
 def normalize(v):
     v = np.asarray(v, dtype=F32)
-    n = np.linalg.norm(v)
-    return v / n if n > 1e-8 else v
+    length = np.linalg.norm(v)
+    return v / length if length > 1e-8 else v
 
 
 def translate(x, y, z):
@@ -36,12 +37,15 @@ def rotate_y(angle):
 
 def look_at(eye, target, up):
     eye = np.asarray(eye, dtype=F32)
-    f = normalize(np.asarray(target, dtype=F32) - eye)
-    s = normalize(np.cross(f, up))
-    u = np.cross(s, f)
+    forward = normalize(np.asarray(target, dtype=F32) - eye)
+    right = normalize(np.cross(forward, up))
+    true_up = np.cross(right, forward)
+
     m = np.identity(4, dtype=F32)
-    m[0, :3], m[1, :3], m[2, :3] = s, u, -f
-    m[0, 3], m[1, 3], m[2, 3] = -np.dot(s, eye), -np.dot(u, eye), np.dot(f, eye)
+    m[0, :3], m[1, :3], m[2, :3] = right, true_up, -forward
+    m[0, 3] = -np.dot(right, eye)
+    m[1, 3] = -np.dot(true_up, eye)
+    m[2, 3] = np.dot(forward, eye)
     return m
 
 
@@ -54,6 +58,7 @@ def perspective(fov_y_deg, aspect, near, far):
     m[2, 3] = 2.0 * far * near / (near - far)
     m[3, 2] = -1.0
     return m
+
 
 def orthographic(left, right, bottom, top, near, far):
     m = np.identity(4, dtype=F32)

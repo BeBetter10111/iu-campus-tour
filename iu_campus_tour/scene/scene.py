@@ -36,13 +36,14 @@ class DynamicObject:
         self.specular, self.shininess, self.cast_shadow = specular, shininess, cast_shadow
         self.model = np.identity(4, dtype=np.float32)
         self.normal_matrix = np.identity(3, dtype=np.float32)
+        self.visible = True
 
     def set_pose(self, x, y, z, yaw_deg, roll_deg=0.0):
-        rot = m3d.rotate_y(np.radians(yaw_deg))
+        rotation = m3d.rotate_y(np.radians(yaw_deg))
         if roll_deg:
-            rot = rot @ m3d.rotate_x(np.radians(roll_deg))
-        self.model = (m3d.translate(x, y, z) @ rot).astype(np.float32)
-        self.normal_matrix = np.ascontiguousarray(rot[:3, :3], dtype=np.float32)
+            rotation = rotation @ m3d.rotate_x(np.radians(roll_deg))
+        self.model = (m3d.translate(x, y, z) @ rotation).astype(np.float32)
+        self.normal_matrix = np.ascontiguousarray(rotation[:3, :3], dtype=np.float32)
 
 
 class Scene:
@@ -50,6 +51,8 @@ class Scene:
         self.objects = []
         self.dynamic = []
         self.traffic = None
+        self.airplane = None
+        self.lamps = np.zeros((0, 3), np.float32)
 
     def add(self, obj):
         self.objects.append(obj)
@@ -60,36 +63,49 @@ class Scene:
         self.dynamic.append(obj)
         return obj
 
-    def update_dynamic(self, dt, player_xz=None):
+    def update_dynamic(self, dt, player_xz=None, campus_open=True, campus_closing=False, day_phase=0.0):
+        if self.airplane is not None:
+            self.airplane.update(dt, day_phase)
         if self.traffic is None:
             return
+        if hasattr(self.traffic, "set_open"):
+            self.traffic.set_open(campus_open, closing=campus_closing)
         self.traffic.update(dt, player_xz)
-        for a in self.traffic.agents:
-            if hasattr(a, "obj"):
-                a.obj.set_pose(*a.pose())
+        for agent in self.traffic.agents:
+            if hasattr(agent, "obj"):
+                agent.obj.visible = not getattr(agent, "hidden", False)
+                agent.obj.set_pose(*agent.pose())
 
     def draw(self, shader, eye=None):
         shader.set_int("uTexture", 0)
         self._draw(shader, self.objects, depth=False)
         self._draw(shader, self.dynamic, depth=False, eye=eye,
                    max_dist=getattr(config, "DYNAMIC_DRAW_DISTANCE", None))
+        if self.airplane is not None:
+            self._draw(shader, [self.airplane.obj], depth=False)
 
     def draw_depth(self, shader, eye=None):
         self._draw(shader, self.objects, depth=True)
         self._draw(shader, self.dynamic, depth=True, eye=eye,
                    max_dist=getattr(config, "DYNAMIC_SHADOW_DISTANCE", None))
+        if self.airplane is not None:
+            self._draw(shader, [self.airplane.obj], depth=True)
 
     @staticmethod
     def _draw(shader, objects, depth, eye=None, max_dist=None):
         last_texture = None
         cull = eye is not None and max_dist
         if cull:
-            ex, ez, r2 = float(eye[0]), float(eye[2]), float(max_dist) ** 2
+            eye_x, eye_z, max_dist_sq = float(eye[0]), float(eye[2]), float(max_dist) ** 2
         for obj in objects:
             if depth and not obj.cast_shadow:
                 continue
-            if cull and (obj.model[0, 3] - ex) ** 2 + (obj.model[2, 3] - ez) ** 2 > r2:
+            if not getattr(obj, "visible", True):
                 continue
+            if cull:
+                dist_sq = (obj.model[0, 3] - eye_x) ** 2 + (obj.model[2, 3] - eye_z) ** 2
+                if dist_sq > max_dist_sq:
+                    continue
             if not depth and obj.texture is not last_texture:
                 obj.texture.bind(0)
                 last_texture = obj.texture
