@@ -70,7 +70,7 @@ TOUR_STOP_NAMES = [
     "A1 entrance - south road",
     "Southeast corner of Area A",
     "North road - A2 Building",
-    "North road - laboratory",
+    "North road - AquaLab",
     "West side - IU Canteen",
 ]
 TOUR_STOP_INFO = [
@@ -79,7 +79,7 @@ TOUR_STOP_INFO = [
      "look": "Administration Building"},
     {"info": "North road in front of A2, the northern block of Area A (IU Book Zone).",
      "look": "A2 Building"},
-    {"info": "North road of Area A, in front of the biotechnology laboratory.", "look": "Laboratory"},
+    {"info": "North road of Area A, in front of AquaLab, the biotechnology laboratory.", "look": "AquaLab"},
     {"info": "West side of the campus, in front of the IU Canteen.", "look": "Canteen"},
 ]
 TOUR_STOP_SECONDS = 7.0
