@@ -7,7 +7,7 @@
      "details": [
        "Southern block of Area A, facing the south road.",
        "Houses the library and the Faculty of Biotechnology (Google Maps).",
-       "Linked to A2 by the west connecting block and by a footbridge on floors 3-4."
+       "Linked to A2 by the west connecting block (the library) and by a footbridge on floors 3-4."
      ]},
     {"key": "2", "short": "A2", "name_vi": "A2 Building", "name_en": "A2 Building",
      "info": "IU Book Zone", "at": [-57.2, -27.6], "radius": 35,
@@ -16,14 +16,16 @@
      "details": [
        "Northern block of Area A, facing the north road.",
        "IU Book Zone is located here (Google Maps).",
-       "The courtyard between A1 and A2 is reached under the footbridge."
+       "The courtyard between A1 and A2 is reached under the footbridge.",
+       "The library sits in the west block joining A2 to A1."
      ]},
     {"key": "3", "short": "Canteen", "name_vi": "Canteen", "name_en": "Canteen",
      "info": "IU Canteen", "at": [-163.0, 11.0], "radius": 30,
      "stand": [-141.7, 20.0],
      "details": [
        "Main canteen, on the west side of the campus.",
-       "Walk west from Area A along the connecting road."
+       "Walk west from Area A along the connecting road.",
+       "Zero Coffee is at the south end of the canteen area."
      ]},
     {"key": "4", "short": "Car Park", "name_vi": "Car Park", "name_en": "Car Park",
      "info": "Eastern car park", "at": [52.3, 75.3], "radius": 25,
@@ -46,10 +48,11 @@
        "Shown as A3 on Google Maps.",
        "South of A1, across the south road."
      ]},
-    {"name_vi": "Laboratory", "name_en": "Laboratory",
-     "info": "Biotechnology laboratory area", "at": [-88.3, -53.5], "radius": 18,
+    {"short": "AquaLab", "name_vi": "AquaLab", "name_en": "AquaLab",
+     "info": "AquaLab - biotechnology laboratory", "at": [-88.3, -53.5], "radius": 18,
      "details": [
-       "Laboratory building just north of A2, on the north road."
+       "Laboratory building just north of A2, on the north road.",
+       "Next to Motorbike Park 1 on the campus parking map."
      ]}
   ]
 }

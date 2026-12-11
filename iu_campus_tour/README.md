@@ -3,22 +3,19 @@
 **Computer Graphics – Final Project**
 Lê Hồ Chí Hải – ITCSIU24025 · International University, VNU-HCM
 
-A 3D virtual tour of the International University campus, written in Python with modern OpenGL 3.3
-on top of pygame-ce. Building footprints and roads come from OpenStreetMap
-and are extruded into textured 3D buildings at start-up.
+A 3D virtual tour of the International University campus, written in Python with modern OpenGL 3.3 on top of pygame-ce. Building footprints and roads come from OpenStreetMap and are extruded into textured 3D buildings at start-up.
 
 Visitors can walk around the campus freely , or follow an automatic guided tour, stops at key buildings and shows information about them. A day/night cycle moves the sun, which casts real-time shadows,
 while cars and pedestrians move along the roads.
 
 ## Requirements
 * Python 3.10+
-* A GPU/driver that supports **OpenGL 3.3 core** (tested on AMD Radeon integrated graphics)
+* A GPU/driver that supports **OpenGL 3.3 core** 
 * Python packages listed in `requirements.txt`
 
 ## Installation and running
 
-Open a terminal in the `iu_campus_tour` directory containing `main.py` and `requirements.txt`.
-For this Windows workspace, run `cd .\iu-campus-tour\iu_campus_tour` from the workspace root.
+Open a terminal in the folder that contains `main.py` and `requirements.txt`.
 
 ### Windows PowerShell
 
@@ -62,9 +59,37 @@ python3 -m venv .venv
 | + / - | Change tour speed |
 
 
+
 ## What visitors see
 * **Guided tour stops:** the tour halts at each of its 5 stops for 7s, turns
   towards the main building and shows an information panel (name, floors, what is inside).
 * **Building labels:** while the tour is walking, the building in front of the camera is named on
   screen with a one-line description.
 * **Compass and clock:** the current heading and time of day are shown in the top-right corner.
+
+## Running the tests
+```powershell
+.\.venv\Scripts\python.exe -m pytest -q
+```
+
+
+## Project structure
+| Folder | Content |
+|---|---|
+| `core/` | Window, main loop, menu, HUD, timer |
+| `graphics/` | Matrices, shaders, meshes, textures, shadow map, building extrusion |
+| `scene/` | Campus builder, camera, light, collision, tour path, traffic |
+| `assets/shaders/` | GLSL shaders (Phong/Blinn-Phong, shadow depth, skybox, UI) |
+| `assets/data/` | OSM campus data and hand-made overrides |
+| `tools/` | `fetch_osm.py` – downloads campus data from OpenStreetMap |
+| `tests/` | pytest tests |
+
+
+## Asset credits
+* **Map data:** © OpenStreetMap contributors, available under the Open Database License (ODbL) –
+  https://www.openstreetmap.org/copyright
+* **Font:** DejaVu Sans – free license, see `assets/fonts/DEJAVU-LICENSE.txt`
+* **Logo:** International University (VNU-HCM) logo, used only for this non-commercial university project
+* **Textures and sky:** generated in code (`graphics/procedural_textures.py`, `graphics/texture.py`); no image files were downloaded
+* **3D models:** buildings, trees, cars and people are built in code; no external models are used
+
