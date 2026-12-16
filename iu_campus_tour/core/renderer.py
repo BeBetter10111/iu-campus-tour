@@ -90,6 +90,7 @@ class Renderer:
     def render_world(self, scene, skybox, camera, light, weather=None):
         view = camera.get_view_matrix()
         projection = camera.get_projection_matrix(self.window.aspect)
+        scene.begin_frame()
         if self.shadow_strength(light, weather) > 0.0:
             self._update_shadow_maps(scene, camera, light, view)
 

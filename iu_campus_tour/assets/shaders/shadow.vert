@@ -2,8 +2,8 @@
 layout(location = 0) in vec3 aPos;
 
 uniform mat4 uLightSpace;
-uniform mat4 uModel;
+layout(location = 3) in mat4 aModel;
 
 void main() {
-    gl_Position = uLightSpace * uModel * vec4(aPos, 1.0);
+    gl_Position = uLightSpace * aModel * vec4(aPos, 1.0);
 }

@@ -4,6 +4,7 @@ import numpy as np
 
 import config
 from graphics import math3d as m3d
+from scene.static_chunks import build_chunks
 
 
 class WorldTick(NamedTuple):
@@ -96,44 +97,111 @@ class DynamicObject:
         self.normal_matrix = np.ascontiguousarray(rotation[:3, :3], dtype=np.float32)
 
 
+# World-space bounding boxes of meshes under their model matrices: (centers, half extents).
+def world_bounds(models, meshes):
+    lo = np.array([mesh.bounds_min for mesh in meshes], np.float32)
+    hi = np.array([mesh.bounds_max for mesh in meshes], np.float32)
+    rotation = models[:, :3, :3]
+    centers = np.einsum("nij,nj->ni", rotation, (lo + hi) * 0.5) + models[:, :3, 3]
+    extents = np.einsum("nij,nj->ni", np.abs(rotation), (hi - lo) * 0.5)
+    return centers, extents
+
+
+# Objects that share mesh, texture and material draw as one instanced call: [(example, indices)].
+def group_by_look(objects):
+    groups = {}
+    for i, obj in enumerate(objects):
+        key = (id(obj.mesh), id(obj.texture), obj.specular, obj.shininess)
+        groups.setdefault(key, (obj, []))[1].append(i)
+    return [(obj, np.array(indices, np.intp)) for obj, indices in groups.values()]
+
+
+# Every visible entity drawable with its pose stacked, taken once per frame and shared by all passes.
+class DynamicSnapshot:
+
+    def __init__(self, objects, culled):
+        self.objects = objects
+        self.culled = np.array(culled, bool)
+        self.casts = np.array([obj.cast_shadow for obj in objects], bool)
+        self.models = np.array([obj.model for obj in objects], np.float32).reshape(-1, 4, 4)
+        self.normals = np.array([obj.normal_matrix for obj in objects], np.float32).reshape(-1, 3, 3)
+        if objects:
+            self.centers, self.extents = world_bounds(self.models, [obj.mesh for obj in objects])
+        self.groups = group_by_look(objects)
+
+    # max_dist applies only to drawables of culled entities.
+    def mask(self, depth, frustum=None, eye=None, max_dist=None):
+        mask = self.casts.copy() if depth else np.ones(len(self.objects), bool)
+        if frustum is not None and len(self.objects):
+            mask &= m3d.boxes_in_frustum(frustum, self.centers, self.extents)
+        if eye is not None and max_dist:
+            dist_sq = (self.models[:, 0, 3] - float(eye[0])) ** 2 + (self.models[:, 2, 3] - float(eye[2])) ** 2
+            mask &= ~self.culled | (dist_sq <= float(max_dist) ** 2)
+        return mask
+
+
 class Scene:
     def __init__(self):
         self.objects = []
         self.entities = []
         self.lamps = np.zeros((0, 3), np.float32)
+        self._static_chunks = None
         self._static_boxes = None
+        self._snapshot = None
+        self._batches = {}
+        self._last_texture = None
+        # Draw calls since the last begin_frame.
+        self.draw_calls = 0
 
     def add(self, obj):
         self.objects.append(obj)
         self.objects.sort(key=lambda o: id(o.texture))
-        self._static_boxes = None
+        self._static_chunks = self._static_boxes = None
         return obj
+
+    # Call once per frame after update_dynamic, before any draw.
+    def begin_frame(self):
+        self.draw_calls = 0
+        self._snapshot = None
+
+    def static_chunks(self):
+        if self._static_chunks is None:
+            self._static_chunks = build_chunks(self.objects)
+        return self._static_chunks
 
     def _static_centers_extents(self):
         if self._static_boxes is None:
-            lo = np.array([obj.cull_min for obj in self.objects], np.float32).reshape(-1, 3)
-            hi = np.array([obj.cull_max for obj in self.objects], np.float32).reshape(-1, 3)
+            chunks = self.static_chunks()
+            lo = np.array([chunk.cull_min for chunk in chunks], np.float32).reshape(-1, 3)
+            hi = np.array([chunk.cull_max for chunk in chunks], np.float32).reshape(-1, 3)
             self._static_boxes = ((lo + hi) * 0.5, (hi - lo) * 0.5)
         return self._static_boxes
 
     def _visible_static(self, frustum):
-        if frustum is None or not self.objects:
-            return self.objects
+        chunks = self.static_chunks()
+        if frustum is None or not chunks:
+            return chunks
         mask = m3d.boxes_in_frustum(frustum, *self._static_centers_extents())
-        return [obj for obj, inside in zip(self.objects, mask) if inside]
+        return [chunk for chunk, inside in zip(chunks, mask) if inside]
 
     @staticmethod
     def _visible_dynamic(objects, frustum):
         if frustum is None or not objects:
             return objects
         models = np.array([obj.model for obj in objects], np.float32)
-        lo = np.array([obj.mesh.bounds_min for obj in objects], np.float32)
-        hi = np.array([obj.mesh.bounds_max for obj in objects], np.float32)
-        rotation = models[:, :3, :3]
-        centers = np.einsum("nij,nj->ni", rotation, (lo + hi) * 0.5) + models[:, :3, 3]
-        extents = np.einsum("nij,nj->ni", np.abs(rotation), (hi - lo) * 0.5)
-        mask = m3d.boxes_in_frustum(frustum, centers, extents)
+        mask = m3d.boxes_in_frustum(frustum, *world_bounds(models, [obj.mesh for obj in objects]))
         return [obj for obj, inside in zip(objects, mask) if inside]
+
+    def dynamic_snapshot(self):
+        if self._snapshot is None:
+            objects, culled = [], []
+            for entity in self.entities:
+                for obj in entity.drawables():
+                    if getattr(obj, "visible", True):
+                        objects.append(obj)
+                        culled.append(entity.culled)
+            self._snapshot = DynamicSnapshot(objects, culled)
+        return self._snapshot
 
     def add_entity(self, entity):
         self.entities.append(entity)
@@ -151,9 +219,6 @@ class Scene:
         parts = [part for part in parts if len(part)]
         return np.concatenate(parts) if parts else NO_CIRCLES
 
-    def _entity_drawables(self, culled):
-        return [obj for entity in self.entities if entity.culled == culled for obj in entity.drawables()]
-
     def update_dynamic(self, dt, player_xz=None, campus_open=True, campus_closing=False, day_phase=0.0,
                        day_seconds=config.DAY_NIGHT_DURATION):
         tick = WorldTick(player_xz, day_phase, campus_open, campus_closing, day_seconds)
@@ -163,45 +228,53 @@ class Scene:
     # frustum: planes from m3d.frustum_planes; None draws everything.
     def draw(self, shader, eye=None, frustum=None):
         shader.set_int("uTexture", 0)
-        self._draw(shader, self._visible_static(frustum), depth=False)
-        self._draw_entities(shader, False, eye, getattr(config, "DYNAMIC_DRAW_DISTANCE", None), frustum)
+        self._last_texture = None
+        self._draw_static(shader, frustum, depth=False)
+        self._draw_dynamic(shader, False, eye, getattr(config, "DYNAMIC_DRAW_DISTANCE", None), frustum)
 
     # frustum here is a shadow cascade's box (graphics.cascades.caster_planes), open toward the sun,
     # so casters outside the camera view still throw shadows into it.
     def draw_depth(self, shader, eye=None, frustum=None):
-        self._draw(shader, self._visible_static(frustum), depth=True)
-        self._draw_entities(shader, True, eye, getattr(config, "DYNAMIC_SHADOW_DISTANCE", None), frustum)
+        self._draw_static(shader, frustum, depth=True)
+        self._draw_dynamic(shader, True, eye, getattr(config, "DYNAMIC_SHADOW_DISTANCE", None), frustum)
 
-    def _draw_entities(self, shader, depth, eye, max_dist, frustum=None):
-        near = self._visible_dynamic(self._entity_drawables(culled=False), frustum)
-        far = self._visible_dynamic(self._entity_drawables(culled=True), frustum)
-        self._draw(shader, near, depth)
-        self._draw(shader, far, depth, eye=eye, max_dist=max_dist)
+    def _draw_static(self, shader, frustum, depth):
+        for chunk in self._visible_static(frustum):
+            if depth and not chunk.cast_shadow:
+                continue
+            self._draw_batch(shader, chunk.batch(), chunk, depth)
 
-    @staticmethod
-    def _draw(shader, objects, depth, eye=None, max_dist=None):
-        last_texture = None
-        cull = eye is not None and max_dist
-        if cull:
-            eye_x, eye_z, max_dist_sq = float(eye[0]), float(eye[2]), float(max_dist) ** 2
-        for obj in objects:
-            if depth and not obj.cast_shadow:
+    def _draw_dynamic(self, shader, depth, eye, max_dist, frustum=None):
+        snapshot = self.dynamic_snapshot()
+        if not snapshot.objects:
+            return
+        mask = snapshot.mask(depth, frustum, eye, max_dist)
+        for look, indices in snapshot.groups:
+            chosen = indices[mask[indices]]
+            if not len(chosen):
                 continue
-            if not getattr(obj, "visible", True):
-                continue
-            if cull:
-                dist_sq = (obj.model[0, 3] - eye_x) ** 2 + (obj.model[2, 3] - eye_z) ** 2
-                if dist_sq > max_dist_sq:
-                    continue
-            if not depth and obj.texture is not last_texture:
+            batch = self._batch_for(look.mesh)
+            batch.upload(snapshot.models[chosen], snapshot.normals[chosen])
+            self._draw_batch(shader, batch, look, depth)
+
+    # One reusable batch per dynamic mesh; each group uploads and draws before the next reuses it.
+    def _batch_for(self, mesh):
+        batch = self._batches.get(id(mesh))
+        if batch is None or batch.mesh is not mesh:
+            from graphics.mesh import InstanceBatch
+            batch = self._batches[id(mesh)] = InstanceBatch(mesh)
+        return batch
+
+    # look: anything with texture, specular and shininess (a chunk or an example object).
+    def _draw_batch(self, shader, batch, look, depth):
+        if not depth:
+            if look.texture is not self._last_texture:
                 # Look up (and maybe create) the normal map first: creating a texture binds it to the active unit.
-                normal_map = getattr(obj.texture, "normal_map", None) or flat_normal_map()
-                obj.texture.bind(0)
+                normal_map = getattr(look.texture, "normal_map", None) or flat_normal_map()
+                look.texture.bind(0)
                 normal_map.bind(NORMAL_MAP_UNIT)
-                last_texture = obj.texture
-            shader.set_mat4("uModel", obj.model)
-            if not depth:
-                shader.set_mat3("uNormalMatrix", obj.normal_matrix)
-                shader.set_float("uSpecular", obj.specular)
-                shader.set_float("uShininess", obj.shininess)
-            obj.mesh.draw()
+                self._last_texture = look.texture
+            shader.set_float("uSpecular", look.specular)
+            shader.set_float("uShininess", look.shininess)
+        batch.draw()
+        self.draw_calls += 1

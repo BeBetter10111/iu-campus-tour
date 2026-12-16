@@ -3,8 +3,9 @@ import ctypes
 import numpy as np
 from OpenGL.GL import (
     glGenVertexArrays, glBindVertexArray, glGenBuffers, glBindBuffer, glBufferData,
-    glVertexAttribPointer, glEnableVertexAttribArray, glDrawElements,
-    GL_ARRAY_BUFFER, GL_ELEMENT_ARRAY_BUFFER, GL_STATIC_DRAW, GL_FLOAT, GL_FALSE,
+    glVertexAttribPointer, glEnableVertexAttribArray, glDrawElements, glDrawElementsInstanced,
+    glVertexAttribDivisor,
+    GL_ARRAY_BUFFER, GL_ELEMENT_ARRAY_BUFFER, GL_STATIC_DRAW, GL_STREAM_DRAW, GL_FLOAT, GL_FALSE,
     GL_TRIANGLES, GL_UNSIGNED_INT,
 )
 
@@ -17,6 +18,11 @@ _VERTEX_ATTRIBUTES = (
     (2, 2, 24),
 )
 
+# Per-instance data, column-major: model mat4 (locations 3-6), then normal mat3 (locations 7-9).
+MODEL_LOCATION = 3
+NORMAL_LOCATION = 7
+INSTANCE_FLOATS = 16 + 9
+
 
 class Mesh:
 
@@ -27,28 +33,80 @@ class Mesh:
 
         self.bounds_min = vertices[:, :3].min(axis=0)
         self.bounds_max = vertices[:, :3].max(axis=0)
+        # Kept so static chunks can bake copies into world space.
+        self.arrays = (vertices, indices)
 
         self.vao = glGenVertexArrays(1)
         glBindVertexArray(self.vao)
 
-        vbo = glGenBuffers(1)
-        glBindBuffer(GL_ARRAY_BUFFER, vbo)
+        self.vbo = glGenBuffers(1)
+        glBindBuffer(GL_ARRAY_BUFFER, self.vbo)
         glBufferData(GL_ARRAY_BUFFER, vertices.nbytes, vertices, GL_STATIC_DRAW)
 
-        ebo = glGenBuffers(1)
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, ebo)
+        self.ebo = glGenBuffers(1)
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, self.ebo)
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.nbytes, indices, GL_STATIC_DRAW)
 
-        stride = FLOATS_PER_VERTEX * FLOAT_SIZE
-        for location, size, offset in _VERTEX_ATTRIBUTES:
-            glEnableVertexAttribArray(location)
-            glVertexAttribPointer(location, size, GL_FLOAT, GL_FALSE, stride, ctypes.c_void_p(offset))
-
+        _enable_vertex_attributes()
         glBindVertexArray(0)
 
     def draw(self):
         glBindVertexArray(self.vao)
         glDrawElements(GL_TRIANGLES, self.index_count, GL_UNSIGNED_INT, None)
+
+
+def _enable_vertex_attributes():
+    stride = FLOATS_PER_VERTEX * FLOAT_SIZE
+    for location, size, offset in _VERTEX_ATTRIBUTES:
+        glEnableVertexAttribArray(location)
+        glVertexAttribPointer(location, size, GL_FLOAT, GL_FALSE, stride, ctypes.c_void_p(offset))
+
+
+def instance_data(models, normals):
+    models = np.asarray(models, np.float32).reshape(-1, 4, 4)
+    normals = np.asarray(normals, np.float32).reshape(-1, 3, 3)
+    data = np.empty((len(models), INSTANCE_FLOATS), np.float32)
+    # GLSL matrix attributes take one column per location: transposing makes rows of columns.
+    data[:, :16] = models.transpose(0, 2, 1).reshape(-1, 16)
+    data[:, 16:] = normals.transpose(0, 2, 1).reshape(-1, 9)
+    return data
+
+
+# Draws many copies of one Mesh in a single call, each with its own model and normal matrix.
+class InstanceBatch:
+
+    def __init__(self, mesh):
+        self.mesh = mesh
+        self.count = 0
+        self.vao = glGenVertexArrays(1)
+        glBindVertexArray(self.vao)
+        glBindBuffer(GL_ARRAY_BUFFER, mesh.vbo)
+        _enable_vertex_attributes()
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, mesh.ebo)
+
+        self.instance_vbo = glGenBuffers(1)
+        glBindBuffer(GL_ARRAY_BUFFER, self.instance_vbo)
+        stride = INSTANCE_FLOATS * FLOAT_SIZE
+        columns = [(MODEL_LOCATION + i, 4, i * 4) for i in range(4)]
+        columns += [(NORMAL_LOCATION + i, 3, 16 + i * 3) for i in range(3)]
+        for location, size, first_float in columns:
+            glEnableVertexAttribArray(location)
+            glVertexAttribPointer(location, size, GL_FLOAT, GL_FALSE, stride,
+                                  ctypes.c_void_p(first_float * FLOAT_SIZE))
+            glVertexAttribDivisor(location, 1)
+        glBindVertexArray(0)
+
+    def upload(self, models, normals):
+        data = instance_data(models, normals)
+        glBindBuffer(GL_ARRAY_BUFFER, self.instance_vbo)
+        glBufferData(GL_ARRAY_BUFFER, data.nbytes, data, GL_STREAM_DRAW)
+        self.count = len(data)
+
+    def draw(self):
+        if not self.count:
+            return
+        glBindVertexArray(self.vao)
+        glDrawElementsInstanced(GL_TRIANGLES, self.mesh.index_count, GL_UNSIGNED_INT, None, self.count)
 
 
 _BOX_FACES = [

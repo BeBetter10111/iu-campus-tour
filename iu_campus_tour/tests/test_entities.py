@@ -17,7 +17,9 @@ class Balloon:
     def __init__(self):
         self.moving = False
         self.ticks = []
-        self.obj = SimpleNamespace(name="balloon")
+        mesh = SimpleNamespace(bounds_min=np.zeros(3, np.float32), bounds_max=np.ones(3, np.float32))
+        self.obj = SimpleNamespace(name="balloon", mesh=mesh, texture=None, specular=0.1, shininess=32.0,
+                                   cast_shadow=True, model=np.identity(4), normal_matrix=np.identity(3))
 
     def update(self, dt, tick):
         self.ticks.append((dt, tick))
@@ -45,8 +47,9 @@ def test_scene_drives_any_registered_entity_without_special_cases():
     assert dt == 0.5 and tick == WorldTick((4.0, 5.0), 0.25, True, False)
     assert scene.has_motion()
     assert scene.map_markers() == [MapMarker(1.0, 2.0, 3, (1, 0, 0, 1))]
-    assert scene._entity_drawables(culled=False) == [balloon.obj]
-    assert scene._entity_drawables(culled=True) == []
+    snapshot = scene.dynamic_snapshot()
+    assert snapshot.objects == [balloon.obj]
+    assert snapshot.culled.tolist() == [False]
     assert scene.circles().tolist() == [[1.0, 2.0, 0.5, 3.0]]
 
 

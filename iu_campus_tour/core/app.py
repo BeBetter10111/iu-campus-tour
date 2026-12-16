@@ -118,7 +118,7 @@ class App:
             self._render()
             self.window.swap()
             if self.timer.fps_updated:
-                self.window.set_title(f"{config.WINDOW_TITLE} | {self.mode.name} | {self.timer.fps:.0f} FPS")
+                self.window.set_title(f"{config.WINDOW_TITLE} | {self.mode.name} | {self.timer.fps:.0f} FPS | {self.scene.draw_calls} draws")
         self.window.close()
 
     def _handle_events(self):

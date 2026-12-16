@@ -91,6 +91,8 @@ WEATHER_WEIGHTS = {"clear": 4.0, "rain": 3.0, "storm": 1.5, "fog": 1.5, "snow": 
 WEATHER_SEED = 7
 # Skip objects whose bounding box is outside the camera view (main pass only).
 FRUSTUM_CULLING = True
+# Static meshes with the same look are merged per grid cell of this size (m) and drawn with one call.
+STATIC_CHUNK_SIZE = 64.0
 
 PLAYER_RADIUS = 0.3
 PLAYER_HEAD_GAP = 0.2
