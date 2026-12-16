@@ -10,7 +10,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import config
 from core.app import App, Mode
 from graphics.precipitation import drop_seeds
-from scene.weather import WEATHERS, Weather, apply_to_light, fog_color, sky_params
+from scene.weather import WEATHERS, Weather, apply_to_light, fog_color, ground_params, sky_params
 
 
 def _weather(kind="clear", auto=False, seed=1):
@@ -97,3 +97,53 @@ def test_y_key_cycles_the_weather_in_any_mode():
     app.renderer = SimpleNamespace()
     app._on_key_down(pygame.K_y)
     assert app.weather.kind == "rain" and toasts == ["Weather: Rain"]
+
+
+def _run(weather, seconds, step=0.25):
+    for _ in range(int(seconds / step)):
+        weather.update(step)
+
+
+def test_rain_soaks_in_gradually_and_dries_slowly():
+    weather = _weather("clear")
+    weather.set_kind("rain")
+    _run(weather, 10.0)
+    assert 0.0 < weather.wetness < WEATHERS["rain"].wetness
+    _run(weather, 60.0)
+    assert weather.wetness == WEATHERS["rain"].wetness
+
+    weather.set_kind("clear")
+    _run(weather, 20.0)
+    assert weather.wetness > 0.5
+    _run(weather, 120.0)
+    assert weather.wetness == 0.0
+
+
+def test_snow_settles_and_outlasts_the_snowfall():
+    weather = _weather("clear")
+    weather.set_kind("snow")
+    _run(weather, 120.0)
+    assert weather.snow_cover > 0.9
+
+    weather.set_kind("clear")
+    _run(weather, 60.0)
+    assert 0.3 < weather.snow_cover < 0.9
+    assert weather.wetness > 0.5
+    _run(weather, 300.0)
+    assert weather.snow_cover == 0.0
+
+
+def test_rain_melts_snow_faster_than_clear_skies():
+    left = {}
+    for kind in ("clear", "rain"):
+        weather = _weather("snow")
+        weather.set_kind(kind)
+        _run(weather, 60.0)
+        left[kind] = weather.snow_cover
+    assert left["rain"] < left["clear"]
+
+
+def test_ground_params_follow_the_ground_state():
+    assert ground_params(None) == {"wetness": 0.0, "snow_cover": 0.0}
+    assert ground_params(_weather("rain"))["wetness"] == WEATHERS["rain"].wetness
+    assert ground_params(_weather("snow"))["snow_cover"] == 1.0

@@ -12,7 +12,7 @@ from graphics.shader import Shader
 from graphics.shadow_map import ShadowMapArray
 from scene.scene import NORMAL_MAP_UNIT
 from scene.skybox import sky_tint
-from scene.weather import apply_to_light, fog_color, fog_density, sky_params
+from scene.weather import apply_to_light, fog_color, fog_density, ground_params, sky_params
 
 LAMP_DAYLIGHT_ON = 0.55
 LAMP_FADE_RANGE = 0.35
@@ -169,7 +169,9 @@ class Renderer:
         self._set_surface_uniforms(shader, light)
         shader.set_vec3("uFogColor", *fog_color(light, weather))
         shader.set_float("uFogDensity", fog_density(weather))
-        shader.set_float("uWetness", float(weather.current.wetness) if weather is not None else 0.0)
+        ground = ground_params(weather)
+        shader.set_float("uWetness", ground["wetness"])
+        shader.set_float("uSnowCover", ground["snow_cover"])
         self._set_lamp_uniforms(scene.lamps, camera, light)
 
     def _set_surface_uniforms(self, shader, light):

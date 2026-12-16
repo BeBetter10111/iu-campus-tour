@@ -63,6 +63,7 @@ python3 -m venv .venv
 | Key | Function |
 |---|---|
 | T | Pause / resume the day/night cycle |
+| U | Switch between the computer's real clock and the fast 5-minute day |
 | B | Switch specular between Phong and Blinn-Phong |
 | N | Shadows on / off |
 | Y | Weather: Clear → Rain → Thunderstorm → Fog → Snow → Auto |

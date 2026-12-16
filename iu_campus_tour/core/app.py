@@ -24,7 +24,7 @@ from scene.surface import nearest_car_distance, surface_at
 from scene.weather import Weather
 
 TOUR_SPEED_STEP = 0.5
-# Footsteps crunch in snow once it is falling at least this hard.
+# Footsteps crunch once snow covers the ground at least this much.
 SNOW_STEPS = 0.5
 
 
@@ -230,6 +230,11 @@ class App:
         if key == pygame.K_t:
             self.light.paused = not self.light.paused
             self._toast("Day/night cycle paused" if self.light.paused else "Day/night cycle running")
+        elif key == pygame.K_u:
+            if self.light.toggle_real_clock():
+                self._toast(f"Time: real clock ({self.light.clock})")
+            else:
+                self._toast(f"Time: fast cycle ({config.DAY_NIGHT_DURATION / 60:g} min day)")
         elif key == pygame.K_b:
             self._toast("Specular: Blinn-Phong" if renderer.toggle_blinn() else "Specular: Phong")
         elif key == pygame.K_n:
@@ -276,7 +281,8 @@ class App:
         campus_open = light.daylight >= config.CAMPUS_CLOSE_DAYLIGHT
         closes_soon = light.daylight_in(config.CAMPUS_EVACUATE_SECONDS) < config.CAMPUS_CLOSE_DAYLIGHT
         scene.update_dynamic(dt, player_xz, campus_open=campus_open,
-                             campus_closing=campus_open and closes_soon, day_phase=light.phase)
+                             campus_closing=campus_open and closes_soon, day_phase=light.phase,
+                             day_seconds=light.day_seconds)
         light.advance(dt)
         self.weather.update(dt)
         car = nearest_car_distance(getattr(scene, "traffic", None), *player_xz)
@@ -284,7 +290,7 @@ class App:
         self.renderer.invalidate_shadows(scene.has_motion())
 
     def _step_surface(self):
-        if self.weather.current.snow >= SNOW_STEPS:
+        if self.weather.snow_cover >= SNOW_STEPS:
             return "snow"
         x, z = float(self.camera.position[0]), float(self.camera.position[2])
         return surface_at(getattr(self.scene, "walk_areas", None), x, z)
@@ -302,6 +308,7 @@ class App:
             f"Normal maps: {'ON' if renderer.normal_maps_on else 'OFF'}    "
             f"Glass reflections: {'ON' if renderer.reflections_on else 'OFF'}",
             f"Debug: {renderer.debug_name}    Weather: {self.weather.label}",
+            f"Time: {self.light.clock} ({'real' if self.light.real_clock else 'fast'})",
         ]
 
     def _render(self):

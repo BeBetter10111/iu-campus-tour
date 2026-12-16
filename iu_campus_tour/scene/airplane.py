@@ -47,6 +47,7 @@ class Airplane:
         self.flying = False
         self.obj.visible = False
         self.last_phase = start_phase
+        self.day_seconds = config.DAY_NIGHT_DURATION
         self._plan_day(start_phase)
 
     @property
@@ -67,8 +68,7 @@ class Airplane:
 
     @property
     def _pass_phase(self):
-        day_seconds = max(1.0, float(config.DAY_NIGHT_DURATION))
-        return 2 * self.HALF_PATH / self.SPEED / day_seconds
+        return 2 * self.HALF_PATH / self.SPEED / max(1.0, float(self.day_seconds))
 
     def _plan_day(self, from_phase):
         count = int(self.rng.integers(self.PASSES_PER_DAY[0], self.PASSES_PER_DAY[1] + 1))
@@ -94,7 +94,11 @@ class Airplane:
 
     def update(self, dt, tick):
         day_phase = tick.day_phase
-        if day_phase < self.last_phase:
+        if tick.day_seconds != self.day_seconds:
+            # The clock switched between real time and the fast cycle: re-plan from where the sun is now.
+            self.day_seconds = tick.day_seconds
+            self._plan_day(day_phase)
+        elif day_phase < self.last_phase:
             self._plan_day(0.0)
         self.last_phase = day_phase
 

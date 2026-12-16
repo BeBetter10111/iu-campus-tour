@@ -67,3 +67,11 @@ def test_airplane_is_an_entity_that_flies_and_reports_a_map_marker():
     x, z = plane.xz
     assert (marker.x, marker.z) == (float(x), float(z))
     assert plane.drawables() == [obj]
+
+
+def test_airplane_replans_when_the_day_length_changes():
+    plane = Airplane(center=(0.0, 0.0), start_phase=0.2, obj=_fake_plane_obj(), rng=np.random.default_rng(2))
+    plane.update(0.1, WorldTick(day_phase=0.6, day_seconds=86400.0))
+    assert plane.day_seconds == 86400.0
+    assert not plane.moving
+    assert all(0.6 <= phase < 1.0 for phase in plane.schedule)

@@ -11,6 +11,7 @@ class WorldTick(NamedTuple):
     day_phase: float = 0.0
     campus_open: bool = True
     campus_closing: bool = False
+    day_seconds: float = config.DAY_NIGHT_DURATION
 
 
 class MapMarker(NamedTuple):
@@ -153,8 +154,9 @@ class Scene:
     def _entity_drawables(self, culled):
         return [obj for entity in self.entities if entity.culled == culled for obj in entity.drawables()]
 
-    def update_dynamic(self, dt, player_xz=None, campus_open=True, campus_closing=False, day_phase=0.0):
-        tick = WorldTick(player_xz, day_phase, campus_open, campus_closing)
+    def update_dynamic(self, dt, player_xz=None, campus_open=True, campus_closing=False, day_phase=0.0,
+                       day_seconds=config.DAY_NIGHT_DURATION):
+        tick = WorldTick(player_xz, day_phase, campus_open, campus_closing, day_seconds)
         for entity in self.entities:
             entity.update(dt, tick)
 

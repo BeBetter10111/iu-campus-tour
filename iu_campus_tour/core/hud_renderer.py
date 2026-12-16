@@ -13,6 +13,7 @@ HELP_LINES = [
     "V: 1st/3rd person    Wheel: zoom",
     "J: normal maps    K: glass reflections",
     "Y: weather (cycle / auto)",
+    "T: pause time    U: real clock / fast day",
     "M: menu    H: hide help",
 ]
 

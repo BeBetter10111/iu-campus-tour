@@ -39,7 +39,10 @@ SUN_ELEVATION = 35.0
 SUN_COLOR = (1.00, 0.95, 0.80)
 SUN_INTENSITY = 1.0
 AMBIENT_COLOR = (0.25, 0.28, 0.35)
+# Fast demo cycle: one full day in DAY_NIGHT_DURATION seconds. With DAY_NIGHT_REAL_CLOCK the sun
+# follows the computer's local clock instead (U switches between the two while running).
 DAY_NIGHT_DURATION = 300.0
+DAY_NIGHT_REAL_CLOCK = False
 DAY_NIGHT_START_PHASE = 0.5
 CAMPUS_CLOSE_DAYLIGHT = 0.5
 CAMPUS_EVACUATE_SECONDS = 70.0

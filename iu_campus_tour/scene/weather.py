@@ -38,6 +38,16 @@ OVERCAST_AMBIENT = np.array((0.42, 0.44, 0.47), np.float32)
 FOG_DAY = np.array((0.68, 0.71, 0.74), np.float32)
 FOG_NIGHT = np.array((0.05, 0.06, 0.09), np.float32)
 
+# Ground memory, per second at full strength: rain soaks in fast and dries slowly; snow builds up
+# and melts slower still, faster under rain. Melting snow leaves the ground wet (slush).
+WET_RATE = 1.0 / 20.0
+DRY_RATE = 1.0 / 90.0
+SNOW_RATE = 1.0 / 60.0
+MELT_RATE = 1.0 / 150.0
+RAIN_MELT_BOOST = 3.0
+MELT_WETNESS = 0.6
+FALLING = 0.05
+
 
 def _blend(a, b, t):
     return WeatherParams(*(x + (y - x) * t for x, y in zip(a, b)))
@@ -59,6 +69,8 @@ class Weather:
         self.rng = rng or np.random.default_rng(getattr(config, "WEATHER_SEED", 7))
         self.current = self._start = self.target = WEATHERS[kind]
         self.blend = 1.0
+        self.wetness = self.current.wetness
+        self.snow_cover = self.current.snow
         self.t = 0.0
         self.flash = 0.0
         self.strikes = 0
@@ -110,7 +122,28 @@ class Weather:
         if self.blend < 1.0:
             self.blend = min(1.0, self.blend + dt / max(config.WEATHER_TRANSITION_SECONDS, 1e-6))
             self.current = _blend(self._start, self.target, self.blend)
+        self._update_ground(dt)
         self._update_lightning(dt)
+
+    def _update_ground(self, dt):
+        p = self.current
+        if p.snow > FALLING:
+            self.snow_cover = min(1.0, self.snow_cover + dt * SNOW_RATE * p.snow)
+            melted = 0.0
+        else:
+            melt = MELT_RATE * (1.0 + RAIN_MELT_BOOST * p.rain)
+            melted = min(self.snow_cover, dt * melt)
+            self.snow_cover -= melted
+
+        if p.rain > FALLING and self.wetness < p.wetness:
+            self.wetness = min(p.wetness, self.wetness + dt * WET_RATE * p.rain)
+        else:
+            # Dries toward the rain's own level, or bone dry once it stops.
+            floor = p.wetness if p.rain > FALLING else 0.0
+            self.wetness = max(floor, self.wetness - dt * DRY_RATE)
+        # Melt water keeps the ground this wet until the last of the snow is gone.
+        if melted > 0.0:
+            self.wetness = max(self.wetness, MELT_WETNESS)
 
     def _update_lightning(self, dt):
         if self._strike_age is not None:
@@ -152,6 +185,12 @@ def fog_color(light, weather):
 
 def fog_density(weather):
     return float(weather.current.fog_density) if weather is not None else 0.0
+
+
+def ground_params(weather):
+    if weather is None:
+        return {"wetness": 0.0, "snow_cover": 0.0}
+    return {"wetness": float(weather.wetness), "snow_cover": float(weather.snow_cover)}
 
 
 def sky_params(light, weather):
