@@ -5,6 +5,7 @@ from OpenGL.GL import (
 )
 
 import config
+from graphics import math3d as m3d
 from graphics.shader import Shader
 from graphics.shadow_map import ShadowMap
 
@@ -72,7 +73,8 @@ class Renderer:
         self._set_scene_uniforms(scene, camera, light, view, projection)
         self.shadow_map.bind(1)
 
-        scene.draw(self.shader, eye=camera.position)
+        frustum = m3d.frustum_planes(projection @ view) if config.FRUSTUM_CULLING else None
+        scene.draw(self.shader, eye=camera.position, frustum=frustum)
         skybox.draw(view, projection, light.sun_direction, light.color)
 
     def _render_shadow_pass(self, scene, camera, light):

@@ -63,6 +63,8 @@ class SceneObject:
         world = (self.model @ corners.T).T[:, :3]
         self.aabb_min = world.min(axis=0)
         self.aabb_max = world.max(axis=0)
+        # Visual bounds for frustum culling; aabb_* may later be replaced by a collision box.
+        self.cull_min, self.cull_max = self.aabb_min.copy(), self.aabb_max.copy()
 
 
 class DynamicObject:
@@ -87,11 +89,39 @@ class Scene:
         self.objects = []
         self.entities = []
         self.lamps = np.zeros((0, 3), np.float32)
+        self._static_boxes = None
 
     def add(self, obj):
         self.objects.append(obj)
         self.objects.sort(key=lambda o: id(o.texture))
+        self._static_boxes = None
         return obj
+
+    def _static_centers_extents(self):
+        if self._static_boxes is None:
+            lo = np.array([obj.cull_min for obj in self.objects], np.float32).reshape(-1, 3)
+            hi = np.array([obj.cull_max for obj in self.objects], np.float32).reshape(-1, 3)
+            self._static_boxes = ((lo + hi) * 0.5, (hi - lo) * 0.5)
+        return self._static_boxes
+
+    def _visible_static(self, frustum):
+        if frustum is None or not self.objects:
+            return self.objects
+        mask = m3d.boxes_in_frustum(frustum, *self._static_centers_extents())
+        return [obj for obj, inside in zip(self.objects, mask) if inside]
+
+    @staticmethod
+    def _visible_dynamic(objects, frustum):
+        if frustum is None or not objects:
+            return objects
+        models = np.array([obj.model for obj in objects], np.float32)
+        lo = np.array([obj.mesh.bounds_min for obj in objects], np.float32)
+        hi = np.array([obj.mesh.bounds_max for obj in objects], np.float32)
+        rotation = models[:, :3, :3]
+        centers = np.einsum("nij,nj->ni", rotation, (lo + hi) * 0.5) + models[:, :3, 3]
+        extents = np.einsum("nij,nj->ni", np.abs(rotation), (hi - lo) * 0.5)
+        mask = m3d.boxes_in_frustum(frustum, centers, extents)
+        return [obj for obj, inside in zip(objects, mask) if inside]
 
     def add_entity(self, entity):
         self.entities.append(entity)
@@ -117,18 +147,22 @@ class Scene:
         for entity in self.entities:
             entity.update(dt, tick)
 
-    def draw(self, shader, eye=None):
+    # frustum: planes from m3d.frustum_planes; None draws everything.
+    def draw(self, shader, eye=None, frustum=None):
         shader.set_int("uTexture", 0)
-        self._draw(shader, self.objects, depth=False)
-        self._draw_entities(shader, False, eye, getattr(config, "DYNAMIC_DRAW_DISTANCE", None))
+        self._draw(shader, self._visible_static(frustum), depth=False)
+        self._draw_entities(shader, False, eye, getattr(config, "DYNAMIC_DRAW_DISTANCE", None), frustum)
 
+    # No frustum here: casters outside the view still throw shadows into it.
     def draw_depth(self, shader, eye=None):
         self._draw(shader, self.objects, depth=True)
         self._draw_entities(shader, True, eye, getattr(config, "DYNAMIC_SHADOW_DISTANCE", None))
 
-    def _draw_entities(self, shader, depth, eye, max_dist):
-        self._draw(shader, self._entity_drawables(culled=False), depth)
-        self._draw(shader, self._entity_drawables(culled=True), depth, eye=eye, max_dist=max_dist)
+    def _draw_entities(self, shader, depth, eye, max_dist, frustum=None):
+        near = self._visible_dynamic(self._entity_drawables(culled=False), frustum)
+        far = self._visible_dynamic(self._entity_drawables(culled=True), frustum)
+        self._draw(shader, near, depth)
+        self._draw(shader, far, depth, eye=eye, max_dist=max_dist)
 
     @staticmethod
     def _draw(shader, objects, depth, eye=None, max_dist=None):

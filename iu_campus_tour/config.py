@@ -52,6 +52,8 @@ SHADOW_NORMAL_OFFSET = 1.0
 
 DYNAMIC_DRAW_DISTANCE = 180.0
 DYNAMIC_SHADOW_DISTANCE = 90.0
+# Skip objects whose bounding box is outside the camera view (main pass only).
+FRUSTUM_CULLING = True
 
 PLAYER_RADIUS = 0.3
 PLAYER_HEAD_GAP = 0.2
