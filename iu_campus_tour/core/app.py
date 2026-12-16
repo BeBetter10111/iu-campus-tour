@@ -17,6 +17,7 @@ from scene.minimap import campus_minimap
 from scene.light import DirectionalLight
 from scene.places import load_places
 from scene.skybox import Skybox
+from scene.weather import Weather
 
 TOUR_SPEED_STEP = 0.5
 
@@ -30,6 +31,7 @@ class App:
 
         self.renderer = Renderer(self.window)
         self.light = DirectionalLight()
+        self.weather = Weather()
         self._init_world()
 
         minimap_info = getattr(self.scene, "minimap_info", None)
@@ -220,6 +222,8 @@ class App:
             self._toast("Normal maps: ON" if renderer.toggle_normal_maps() else "Normal maps: OFF")
         elif key == pygame.K_k:
             self._toast("Glass reflections: ON" if renderer.toggle_reflections() else "Glass reflections: OFF")
+        elif key == pygame.K_y:
+            self._toast(f"Weather: {self.weather.cycle()}")
         elif key == pygame.K_F2:
             self._toast(f"Debug mode: {renderer.cycle_debug()}")
         elif key == pygame.K_i:
@@ -248,6 +252,7 @@ class App:
         scene.update_dynamic(dt, player_xz, campus_open=campus_open,
                              campus_closing=campus_open and closes_soon, day_phase=light.phase)
         light.advance(dt)
+        self.weather.update(dt)
         self.renderer.invalidate_shadows(scene.has_motion())
 
     def _info_lines(self):
@@ -262,12 +267,12 @@ class App:
             f"Shadows: {'ON' if renderer.shadows_on else 'OFF'}",
             f"Normal maps: {'ON' if renderer.normal_maps_on else 'OFF'}    "
             f"Glass reflections: {'ON' if renderer.reflections_on else 'OFF'}",
-            f"Debug: {renderer.debug_name}",
+            f"Debug: {renderer.debug_name}    Weather: {self.weather.label}",
         ]
 
     def _render(self):
         view = self.view_camera if self._third_person_view else self.camera
-        self.renderer.render_world(self.scene, self.skybox, view, self.light)
+        self.renderer.render_world(self.scene, self.skybox, view, self.light, self.weather)
         self.hud.draw(self.window.width, self.window.height, self.mode, self.camera,
                       last_mode=self._last_active_mode, mouse_captured=self.mouse_captured,
                       tour=self.tour, markers=self.scene.map_markers())

@@ -31,7 +31,8 @@ class Skybox:
         self.dome = create_sphere()
         self.cubemap = Cubemap.load_or_procedural(config.SKYBOX_DIR)
 
-    def draw(self, view, projection, sun_dir, sun_color):
+    def draw(self, view, projection, sun_dir, sun_color, cloud=0.0, fog_color=(0.0, 0.0, 0.0),
+             fog_amount=0.0, flash=0.0):
         view_rotation = view.copy()
         view_rotation[:3, 3] = 0.0
 
@@ -43,6 +44,10 @@ class Skybox:
         self.shader.set_int("uSkybox", 0)
         self.shader.set_vec3("uSunDir", *sun_dir)
         self.shader.set_vec3("uSunColor", *sun_color)
+        self.shader.set_float("uCloud", float(cloud))
+        self.shader.set_vec3("uFogColor", *(float(c) for c in fog_color))
+        self.shader.set_float("uFogAmount", float(fog_amount))
+        self.shader.set_float("uFlash", float(flash))
         self.cubemap.bind(0)
         self.dome.draw()
         glEnable(GL_CULL_FACE)

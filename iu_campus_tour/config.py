@@ -76,6 +76,16 @@ DYNAMIC_SHADOW_DISTANCE = 90.0
 # Pedestrians within this range (the nearest PED_ANIM_MAX of them) get jointed, walking bodies.
 PED_ANIM_DISTANCE = 45.0
 PED_ANIM_MAX = 24
+
+# Weather (Y cycles Clear, Rain, Thunderstorm, Fog, Snow, Auto). In auto mode a new kind is drawn
+# by WEATHER_WEIGHTS every WEATHER_AUTO_MIN..MAX seconds and blends in over the transition time.
+WEATHER_START = "clear"
+WEATHER_AUTO = True
+WEATHER_TRANSITION_SECONDS = 8.0
+WEATHER_AUTO_MIN_SECONDS = 120.0
+WEATHER_AUTO_MAX_SECONDS = 240.0
+WEATHER_WEIGHTS = {"clear": 4.0, "rain": 3.0, "storm": 1.5, "fog": 1.5, "snow": 1.0}
+WEATHER_SEED = 7
 # Skip objects whose bounding box is outside the camera view (main pass only).
 FRUSTUM_CULLING = True
 

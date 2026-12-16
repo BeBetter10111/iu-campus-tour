@@ -19,6 +19,11 @@ uniform float uGlassReflect;
 uniform float uGlassF0;
 uniform float uGlassShininess;
 
+// Weather: exp2 distance fog, and rain sheen on surfaces facing up.
+uniform vec3  uFogColor;
+uniform float uFogDensity;
+uniform float uWetness;
+
 uniform vec3  uLightDir;
 uniform vec3  uLightColor;
 uniform vec3  uAmbient;
@@ -118,6 +123,8 @@ void main() {
     vec3 albedo = surface.rgb;
     float glass = (1.0 - surface.a) * float(uReflections);
     vec3 Ng = normalize(vNormal);
+    float wet = uWetness * smoothstep(0.6, 0.9, Ng.y) * (1.0 - glass);
+    albedo *= 1.0 - 0.3 * wet;
     vec3 N = uNormalMapping == 1 ? perturbNormal(Ng, vWorldPos, vUV) : Ng;
     vec3 L = normalize(uLightDir);
     vec3 V = normalize(uViewPos - vWorldPos);
@@ -140,7 +147,7 @@ void main() {
             spec = pow(max(dot(V, R), 0.0), uShininess);
         }
     }
-    vec3 specular = uLightColor * uSpecular * spec;
+    vec3 specular = uLightColor * (uSpecular + 0.5 * wet) * spec;
 
     float shadow = 1.0;
     int cascade = uCascadeCount;
@@ -155,6 +162,13 @@ void main() {
         color = mix(color, skyReflection(reflect(-V, N)), glass * mix(uGlassReflect, 1.0, fresnel));
         float glint = pow(max(dot(N, normalize(L + V)), 0.0), uGlassShininess) * facing;
         color += uLightColor * (2.0 * glint * shadow * glass);
+    }
+
+    if (wet > 0.001) {
+        // Wet ground mirrors a little of the sky, much more at grazing angles.
+        float fresnel = 0.03 + 0.97 * pow(1.0 - max(dot(N, V), 0.0), 5.0);
+        color = mix(color, skyReflection(reflect(-V, N)) * (uAmbient * 1.5 + uLightColor * 0.2),
+                    wet * fresnel * 0.6);
     }
 
     if (uLampStrength > 0.0) {
@@ -172,6 +186,9 @@ void main() {
         color += uLampStrength * 2.2 * lamp * albedo;
         color = mix(color, vec3(1.0, 0.93, 0.75) * 1.4, glow * uLampStrength);
     }
+
+    float fogDist = length(uViewPos - vWorldPos) * uFogDensity;
+    color = mix(uFogColor, color, exp(-fogDist * fogDist));
 
     if (uDebug == 1)      color = vec3(shadow) * (cascade < uCascadeCount ? vec3(1.0) : vec3(1.0, 0.2, 0.2));
     else if (uDebug == 2) color = N * 0.5 + 0.5;

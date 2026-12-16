@@ -3,6 +3,10 @@ in vec3 vDir;
 uniform samplerCube uSkybox;
 uniform vec3 uSunDir;    
 uniform vec3 uSunColor;
+uniform float uCloud;      // 0..1 overcast
+uniform vec3 uFogColor;
+uniform float uFogAmount;  // 0..1 haze over the horizon
+uniform float uFlash;      // lightning
 out vec4 FragColor;
 
 void main() {
@@ -19,5 +23,11 @@ void main() {
     float disc = smoothstep(0.9990, 0.9996, c);  
     float glow = pow(c, 48.0) * 0.35;             
 
-    FragColor = vec4(sky + uSunColor * (disc + glow) + vec3(0.8, 0.85, 0.95) * moon, 1.0);
+    vec3 color = sky + (uSunColor * (disc + glow) + vec3(0.8, 0.85, 0.95) * moon) * (1.0 - uCloud);
+    // Overcast: grey out and darken the sky toward the fog colour.
+    float grey = dot(color, vec3(0.299, 0.587, 0.114));
+    color = mix(color, mix(vec3(grey), uFogColor, 0.6) * 0.85, uCloud);
+    float haze = uFogAmount * (1.0 - smoothstep(-0.05, mix(0.15, 0.9, uFogAmount), dir.y));
+    color = mix(color, uFogColor, haze);
+    FragColor = vec4(color + vec3(0.75, 0.8, 1.0) * uFlash * 0.35, 1.0);
 }

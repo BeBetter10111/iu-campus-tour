@@ -12,6 +12,7 @@ HELP_LINES = [
     "SPACE: jump    TAB: release mouse",
     "V: 1st/3rd person    Wheel: zoom",
     "J: normal maps    K: glass reflections",
+    "Y: weather (cycle / auto)",
     "M: menu    H: hide help",
 ]
 

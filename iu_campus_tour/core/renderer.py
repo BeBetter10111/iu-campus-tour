@@ -7,10 +7,12 @@ from OpenGL.GL import (
 import config
 from graphics import math3d as m3d
 from graphics.cascades import ShadowCascades, caster_planes
+from graphics.precipitation import Precipitation
 from graphics.shader import Shader
 from graphics.shadow_map import ShadowMapArray
 from scene.scene import NORMAL_MAP_UNIT
 from scene.skybox import sky_tint
+from scene.weather import apply_to_light, fog_color, fog_density, sky_params
 
 LAMP_DAYLIGHT_ON = 0.55
 LAMP_FADE_RANGE = 0.35
@@ -36,6 +38,7 @@ class Renderer:
         self.cascades = ShadowCascades()
         count = self.cascades.count
         self.shadow_map = ShadowMapArray(config.SHADOW_MAP_SIZE, count)
+        self.precipitation = Precipitation()
         # Per cascade: the Cascade its layer was last drawn with (the shader samples with that one),
         # frames since that draw, and whether scene motion made it stale.
         self._drawn = [None] * count
@@ -77,27 +80,30 @@ class Renderer:
         if changed:
             self._dirty = [True] * len(self._dirty)
 
-    def shadow_strength(self, light):
+    def shadow_strength(self, light, weather=None):
         if not self.shadows_on:
             return 0.0
         fade = (light.daylight - SHADOW_FADE_END) / (SHADOW_FADE_START - SHADOW_FADE_END)
-        return float(np.clip(fade, 0.0, 1.0))
+        _color, _ambient, cloud_scale = apply_to_light(light, weather)
+        return float(np.clip(fade, 0.0, 1.0)) * cloud_scale
 
-    def render_world(self, scene, skybox, camera, light):
+    def render_world(self, scene, skybox, camera, light, weather=None):
         view = camera.get_view_matrix()
         projection = camera.get_projection_matrix(self.window.aspect)
-        if self.shadow_strength(light) > 0.0:
+        if self.shadow_strength(light, weather) > 0.0:
             self._update_shadow_maps(scene, camera, light, view)
 
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
 
-        self._set_scene_uniforms(scene, camera, light, view, projection)
+        light_color, ambient, _shadow_scale = apply_to_light(light, weather)
+        self._set_scene_uniforms(scene, camera, light, view, projection, weather)
         self.shadow_map.bind(SHADOW_UNIT)
         skybox.cubemap.bind(ENV_UNIT)
 
         frustum = m3d.frustum_planes(projection @ view) if config.FRUSTUM_CULLING else None
         scene.draw(self.shader, eye=camera.position, frustum=frustum)
-        skybox.draw(view, projection, light.sun_direction, light.color)
+        skybox.draw(view, projection, light.sun_direction, light.color, **sky_params(light, weather))
+        self.precipitation.draw(view, projection, camera.position, weather, light_color, ambient)
 
     def _layers_to_draw(self, cascades):
         layers = []
@@ -142,15 +148,16 @@ class Renderer:
         shader.set_float("uCascadeBlend", config.SHADOW_CASCADE_BLEND)
         shader.set_float("uShadowFar", self.cascades.max_distance)
 
-    def _set_scene_uniforms(self, scene, camera, light, view, projection):
+    def _set_scene_uniforms(self, scene, camera, light, view, projection, weather=None):
         shader = self.shader
-        strength = self.shadow_strength(light)
+        strength = self.shadow_strength(light, weather)
+        light_color, ambient, _shadow_scale = apply_to_light(light, weather)
         shader.use()
         shader.set_mat4("uView", view)
         shader.set_mat4("uProjection", projection)
         shader.set_vec3("uLightDir", *light.direction)
-        shader.set_vec3("uLightColor", *light.color)
-        shader.set_vec3("uAmbient", *light.ambient)
+        shader.set_vec3("uLightColor", *light_color)
+        shader.set_vec3("uAmbient", *ambient)
         shader.set_vec3("uViewPos", *camera.position)
         shader.set_int("uBlinn", int(self.use_blinn))
         shader.set_int("uShadowsOn", int(strength > 0.0))
@@ -160,6 +167,9 @@ class Renderer:
         shader.set_int("uShadowMap", SHADOW_UNIT)
         self._set_cascade_uniforms(shader)
         self._set_surface_uniforms(shader, light)
+        shader.set_vec3("uFogColor", *fog_color(light, weather))
+        shader.set_float("uFogDensity", fog_density(weather))
+        shader.set_float("uWetness", float(weather.current.wetness) if weather is not None else 0.0)
         self._set_lamp_uniforms(scene.lamps, camera, light)
 
     def _set_surface_uniforms(self, shader, light):
