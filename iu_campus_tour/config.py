@@ -73,6 +73,9 @@ GLASS_SHININESS = 256.0
 
 DYNAMIC_DRAW_DISTANCE = 180.0
 DYNAMIC_SHADOW_DISTANCE = 90.0
+# Pedestrians within this range (the nearest PED_ANIM_MAX of them) get jointed, walking bodies.
+PED_ANIM_DISTANCE = 45.0
+PED_ANIM_MAX = 24
 # Skip objects whose bounding box is outside the camera view (main pass only).
 FRUSTUM_CULLING = True
 

@@ -50,10 +50,6 @@ CELL = 4
 
 COLOR_TYRE = 8
 COLOR_GLASS = 9
-COLOR_SKIN = 12
-COLOR_HAIR = 13
-COLOR_TROUSERS = 14
-COLOR_SHIRT = 18
 
 
 def palette_image():
@@ -111,17 +107,6 @@ def car_arrays(body=0):
     for x in (-1.3, 1.3):
         for z in (-0.82, 0.82):
             parts.append(_part(x, 0.32, z, 0.66, 0.64, 0.24, COLOR_TYRE))
-    return merge_meshes(parts)
-
-
-def person_arrays(shirt=COLOR_SHIRT, trousers=COLOR_TROUSERS, hair=COLOR_HAIR, skin=COLOR_SKIN):
-    parts = [_part(0, 0.40, -0.10, 0.18, 0.80, 0.16, trousers),
-             _part(0, 0.40, 0.10, 0.18, 0.80, 0.16, trousers),
-             _part(0, 1.10, 0, 0.26, 0.64, 0.42, shirt),
-             _part(0, 1.08, -0.28, 0.14, 0.58, 0.12, shirt),
-             _part(0, 1.08, 0.28, 0.14, 0.58, 0.12, shirt),
-             _part(0, 1.55, 0, 0.24, 0.24, 0.24, skin),
-             _part(-0.02, 1.70, 0, 0.27, 0.10, 0.27, hair)]
     return merge_meshes(parts)
 
 
@@ -614,6 +599,8 @@ def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
     from graphics.mesh import Mesh
     from graphics.texture import Texture
     from scene.scene import SceneObject, DynamicObject
+    from scene.avatar import OUTFITS, palette_image as body_palette_image
+    from scene.pedestrian_figure import PedestrianFigure
     from scene.traffic_entity import TrafficEntity
 
     cfg = {**DEFAULTS, **(landscape.get("traffic") or {})}
@@ -627,11 +614,6 @@ def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
         if ("c", i) not in mesh_cache:
             mesh_cache[("c", i)] = Mesh(*car_arrays(i))
         return mesh_cache[("c", i)]
-
-    def ped_mesh():
-        if "p" not in mesh_cache:
-            mesh_cache["p"] = Mesh(*person_arrays())
-        return mesh_cache["p"]
 
     budget = int(cfg["parked_cars"])
     for parking in landscape.get("parking", []):
@@ -661,9 +643,14 @@ def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
     boundary = (landscape.get("campus_boundary") or {}).get("polygon")
     if boundary:
         traffic.campus_edges = rings_to_edges([boundary])
+    body_palette, body_meshes = Texture(body_palette_image()), {}
     objects = []
     for agent in traffic.agents:
-        mesh = car_mesh(agent.variant) if agent.kind == "car" else ped_mesh()
-        objects.append(DynamicObject(mesh, palette, specular=0.3 if agent.kind == "car" else 0.05))
+        if agent.kind == "car":
+            objects.append(DynamicObject(car_mesh(agent.variant), palette, specular=0.3))
+        else:
+            # Outfit 0 is the player's; pedestrians wear the others.
+            outfit = 1 + agent.variant % (len(OUTFITS) - 1)
+            objects.append(PedestrianFigure(outfit, body_palette, body_meshes))
     scene.add_entity(TrafficEntity(traffic, objects))
     return traffic

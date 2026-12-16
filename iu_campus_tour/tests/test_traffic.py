@@ -27,11 +27,11 @@ def _data():
 
 
 def test_meshes_are_valid():
-    for v, i in (T.car_arrays(3), T.person_arrays()):
+    for v, i in (T.car_arrays(3),):
         assert v.shape[1] == 8 and v.dtype == np.float32 and i.max() < len(v) and len(i) % 3 == 0
         assert np.all((v[:, 6:] >= 0) & (v[:, 6:] <= 1))
         assert np.allclose(np.linalg.norm(v[:, 3:6], axis=1), 1.0)
-    assert T.car_arrays()[0][:, 1].max() < 2.0 and T.person_arrays()[0][:, 1].max() < 2.0
+    assert T.car_arrays()[0][:, 1].max() < 2.0
 
 
 def test_edges_through_buildings_are_removed():
