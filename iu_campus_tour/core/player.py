@@ -20,6 +20,11 @@ class PlayerController:
         self.spawn_pos = spawn_pos
         self.spawn_yaw = spawn_yaw
         self.jump_velocity = 0.0
+        self.just_landed = False
+
+    @property
+    def grounded(self):
+        return not self.camera.fly_mode and self.jump_velocity == 0.0
 
     def eye_height_here(self):
         position = self.camera.position
@@ -50,12 +55,15 @@ class PlayerController:
         self.jump_velocity = 0.0
         self.drop_to_ground()
 
+    # Returns True when a jump started.
     def try_jump(self):
         if self.camera.fly_mode:
-            return
+            return False
         on_ground = self.camera.position[1] <= self.eye_height_here() + GROUNDED_TOLERANCE
         if self.jump_velocity == 0.0 and on_ground:
             self.jump_velocity = config.JUMP_SPEED
+            return True
+        return False
 
     def toggle_fly(self):
         self.camera.fly_mode = not self.camera.fly_mode
@@ -64,6 +72,7 @@ class PlayerController:
     # mouse_delta is None while the mouse is released.
     def update(self, keys, mouse_delta, dt):
         camera = self.camera
+        self.just_landed = False
         if mouse_delta is not None:
             camera.process_mouse(*mouse_delta)
 
@@ -81,5 +90,6 @@ class PlayerController:
             if camera.position[1] <= ground_y:
                 camera.position[1] = ground_y
                 self.jump_velocity = 0.0
+                self.just_landed = True
         else:
             camera.position[1] += (ground_y - camera.position[1]) * min(1.0, GROUND_FOLLOW_RATE * dt)

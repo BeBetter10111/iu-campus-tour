@@ -61,6 +61,7 @@ class Weather:
         self.blend = 1.0
         self.t = 0.0
         self.flash = 0.0
+        self.strikes = 0
         self._strike_age = None
         self._next_strike = self._strike_gap()
         self._next_change = self._change_gap()
@@ -122,6 +123,7 @@ class Weather:
             self._next_strike -= dt * storm
             if self._next_strike <= 0.0 and self._strike_age is None:
                 self._strike_age = 0.0
+                self.strikes += 1
                 self._next_strike = self._strike_gap()
         self.flash = flash_envelope(self._strike_age) * storm if self._strike_age is not None else 0.0
 

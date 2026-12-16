@@ -68,6 +68,7 @@ python3 -m venv .venv
 | Y | Weather: Clear → Rain → Thunderstorm → Fog → Snow → Auto |
 | F2 | Debug view: normal → shadow factor → normals |
 | I | Show technical information (FPS, position, heading) |
+| O | Sound on / off |
 | M / ESC | Back to the menu |
 
 ## What visitors see
@@ -75,6 +76,8 @@ python3 -m venv .venv
   towards the main building and shows an information panel (name, floors, what is inside).
 * **Building labels:** while the tour is walking, the building in front of the camera is named on
   screen with a one-line description.
+* **Sound:** every sound is synthesized at start-up (no audio files): rain, wind and thunder
+  that follow the weather, birds by day and crickets at night, footsteps and jumps, and menu / tour-stop cues.
 * **Compass and minimap:** the current heading is shown in the top-right corner, and a minimap in the
   top-left corner during free exploration.
 

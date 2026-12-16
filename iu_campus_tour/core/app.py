@@ -1,6 +1,9 @@
+import math
+
 import pygame
 
 import config
+from core.audio import Audio
 from core.hud import compass_text
 from core.hud_renderer import HudRenderer
 from core.modes import Mode
@@ -23,9 +26,11 @@ TOUR_SPEED_STEP = 0.5
 
 
 class App:
+    audio = None
 
     def __init__(self):
         self.window = Window()
+        self.audio = Audio()
         self.timer = Timer()
         self.running = True
 
@@ -93,6 +98,11 @@ class App:
 
     def _toast(self, text):
         self.hud.toast.show(text)
+        self._sfx("blip")
+
+    def _sfx(self, name):
+        if self.audio is not None:
+            self.audio.play(name)
 
     def run(self):
         while self.running:
@@ -116,8 +126,10 @@ class App:
                 self.window.resize(event.w, event.h)
             elif event.type == getattr(pygame, "WINDOWMINIMIZED", -1):
                 self.window.minimized = True
+                self.audio.pause()
             elif event.type == getattr(pygame, "WINDOWRESTORED", -1):
                 self.window.minimized = False
+                self.audio.resume()
             elif event.type == pygame.KEYDOWN:
                 self._on_key_down(event.key)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
@@ -134,6 +146,7 @@ class App:
             self._set_mouse_capture(True)
 
     def _activate(self, item_id):
+        self._sfx("click")
         if item_id == "free":
             self.set_mode(Mode.FREE)
         elif item_id == "tour":
@@ -180,8 +193,8 @@ class App:
 
     def _free_key(self, key):
         player = self.player
-        if key == pygame.K_SPACE:
-            player.try_jump()
+        if key == pygame.K_SPACE and player.try_jump():
+            self._sfx("jump")
 
         if key == pygame.K_TAB:
             self._set_mouse_capture(not self.mouse_captured)
@@ -228,17 +241,27 @@ class App:
             self._toast(f"Debug mode: {renderer.cycle_debug()}")
         elif key == pygame.K_i:
             self.hud.toggle_info()
+        elif key == pygame.K_o and self.audio is not None:
+            self._toast("Sound: ON" if self.audio.toggle_mute() else "Sound: OFF")
 
     def _update(self, dt):
         keys = pygame.key.get_pressed()
         if self.mode == Mode.FREE:
             mouse_delta = pygame.mouse.get_rel() if self.mouse_captured else None
+            x0, z0 = float(self.camera.position[0]), float(self.camera.position[2])
             self.player.update(keys, mouse_delta, dt)
+            moved = math.hypot(float(self.camera.position[0]) - x0, float(self.camera.position[2]) - z0)
+            self.audio.footsteps(moved, keys[pygame.K_LSHIFT], self.player.grounded)
+            if self.player.just_landed:
+                self._sfx("land")
             if self._third_person_view:
                 self.view_camera.update(dt)
         elif self.mode == Mode.TOUR:
             pygame.mouse.get_rel()
+            was_at_stop = self.tour.controller.at_stop
             self.tour.update(self.camera, dt, self.scene.circles())
+            if self.tour.controller.at_stop and not was_at_stop:
+                self._sfx("chime")
 
         self.avatar.visible = self._third_person_view and not self.view_camera.too_close
         self._update_world(dt)
@@ -253,6 +276,7 @@ class App:
                              campus_closing=campus_open and closes_soon, day_phase=light.phase)
         light.advance(dt)
         self.weather.update(dt)
+        self.audio.update(dt, self.weather, self.light)
         self.renderer.invalidate_shadows(scene.has_motion())
 
     def _info_lines(self):

@@ -135,6 +135,16 @@ TOUR_STOP_SECONDS = 7.0
 TOUR_CLEARANCE = 2.5
 TOUR_CORNER_RADIUS = 12.0
 
+# Sound (O toggles). Every sound is synthesized at start-up; volumes are 0..1.
+AUDIO_ENABLED = True
+AUDIO_VOLUME = 0.8
+AMBIENCE_VOLUME = 0.6
+SFX_VOLUME = 0.7
+UI_VOLUME = 0.5
+# Metres per footstep: at WALK_SPEED / RUN_SPEED this gives about 3 and 4.5 steps a second.
+STEP_LENGTH_WALK = 2.0
+STEP_LENGTH_RUN = 3.2
+
 SHOW_CROSSHAIR = False
 TOAST_SECONDS = 1.8
 HELP_AUTOHIDE_SECONDS = 12.0
