@@ -16,11 +16,12 @@ from graphics.roads import polyline_strip, polygon_flat, merge_meshes
 from graphics.stairs import Stair, stairs_mesh
 from graphics.vegetation import build_plants
 from scene.data import load_json
-from scene.extras import Airplane, add_street_lamps, place_lamps
+from scene.airplane import Airplane
 from scene.geometry2d import rings_to_edges, circle_hits_rings
 from scene.landscape import Constraints, generate_vegetation
 from scene.road_cleanup import apply_road_edits, clip_roads_to_buildings
 from scene.scene import Scene, SceneObject
+from scene.street_lamps import add_street_lamps, place_lamps
 from scene.traffic import roof_columns
 
 DATA_DIR = config.DATA_DIR
@@ -574,7 +575,7 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
                               (lo[0] - MINIMAP_MARGIN, lo[1] - MINIMAP_MARGIN,
                                hi[0] + MINIMAP_MARGIN, hi[1] + MINIMAP_MARGIN),
                               acc.asphalt)
-        scene.airplane = Airplane(center=(lo + hi) / 2, start_phase=config.DAY_NIGHT_START_PHASE)
+        scene.add_entity(Airplane(center=(lo + hi) / 2, start_phase=config.DAY_NIGHT_START_PHASE))
 
     _add_tour(scene, data, tour_spec, acc.obstacle_edges)
 

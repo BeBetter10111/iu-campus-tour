@@ -1,7 +1,43 @@
+from typing import NamedTuple, Protocol
+
 import numpy as np
 
 import config
 from graphics import math3d as m3d
+
+
+class WorldTick(NamedTuple):
+    player_xz: tuple = None
+    day_phase: float = 0.0
+    campus_open: bool = True
+    campus_closing: bool = False
+
+
+class MapMarker(NamedTuple):
+    x: float
+    z: float
+    radius: float
+    color: tuple
+
+
+NO_CIRCLES = np.zeros((0, 4), np.float32)
+
+
+# Anything that moves on its own. Register with Scene.add_entity; drawing, shadows,
+# the minimap, player collision and the tour then pick it up without being edited.
+class Entity(Protocol):
+    moving: bool
+    # True: drawn only near the camera (config.DYNAMIC_DRAW_DISTANCE / DYNAMIC_SHADOW_DISTANCE).
+    culled: bool
+
+    def update(self, dt: float, tick: WorldTick) -> None: ...
+
+    def drawables(self) -> list: ...
+
+    def map_marker(self) -> "MapMarker | None": ...
+
+    # Rows of (x, z, radius, top) the player and the tour must not walk into.
+    def circles(self) -> np.ndarray: ...
 
 
 class SceneObject:
@@ -49,9 +85,7 @@ class DynamicObject:
 class Scene:
     def __init__(self):
         self.objects = []
-        self.dynamic = []
-        self.traffic = None
-        self.airplane = None
+        self.entities = []
         self.lamps = np.zeros((0, 3), np.float32)
 
     def add(self, obj):
@@ -59,37 +93,42 @@ class Scene:
         self.objects.sort(key=lambda o: id(o.texture))
         return obj
 
-    def add_dynamic(self, obj):
-        self.dynamic.append(obj)
-        return obj
+    def add_entity(self, entity):
+        self.entities.append(entity)
+        return entity
+
+    def has_motion(self):
+        return any(entity.moving for entity in self.entities)
+
+    def map_markers(self):
+        markers = (entity.map_marker() for entity in self.entities)
+        return [marker for marker in markers if marker is not None]
+
+    def circles(self):
+        parts = [entity.circles() for entity in self.entities]
+        parts = [part for part in parts if len(part)]
+        return np.concatenate(parts) if parts else NO_CIRCLES
+
+    def _entity_drawables(self, culled):
+        return [obj for entity in self.entities if entity.culled == culled for obj in entity.drawables()]
 
     def update_dynamic(self, dt, player_xz=None, campus_open=True, campus_closing=False, day_phase=0.0):
-        if self.airplane is not None:
-            self.airplane.update(dt, day_phase)
-        if self.traffic is None:
-            return
-        if hasattr(self.traffic, "set_open"):
-            self.traffic.set_open(campus_open, closing=campus_closing)
-        self.traffic.update(dt, player_xz)
-        for agent in self.traffic.agents:
-            if hasattr(agent, "obj"):
-                agent.obj.visible = not getattr(agent, "hidden", False)
-                agent.obj.set_pose(*agent.pose())
+        tick = WorldTick(player_xz, day_phase, campus_open, campus_closing)
+        for entity in self.entities:
+            entity.update(dt, tick)
 
     def draw(self, shader, eye=None):
         shader.set_int("uTexture", 0)
         self._draw(shader, self.objects, depth=False)
-        self._draw(shader, self.dynamic, depth=False, eye=eye,
-                   max_dist=getattr(config, "DYNAMIC_DRAW_DISTANCE", None))
-        if self.airplane is not None:
-            self._draw(shader, [self.airplane.obj], depth=False)
+        self._draw_entities(shader, False, eye, getattr(config, "DYNAMIC_DRAW_DISTANCE", None))
 
     def draw_depth(self, shader, eye=None):
         self._draw(shader, self.objects, depth=True)
-        self._draw(shader, self.dynamic, depth=True, eye=eye,
-                   max_dist=getattr(config, "DYNAMIC_SHADOW_DISTANCE", None))
-        if self.airplane is not None:
-            self._draw(shader, [self.airplane.obj], depth=True)
+        self._draw_entities(shader, True, eye, getattr(config, "DYNAMIC_SHADOW_DISTANCE", None))
+
+    def _draw_entities(self, shader, depth, eye, max_dist):
+        self._draw(shader, self._entity_drawables(culled=False), depth)
+        self._draw(shader, self._entity_drawables(culled=True), depth, eye=eye, max_dist=max_dist)
 
     @staticmethod
     def _draw(shader, objects, depth, eye=None, max_dist=None):

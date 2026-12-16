@@ -56,6 +56,10 @@ class Texture:
         alpha = np.full((size, size, 1), 255, np.uint8)
         return cls(np.concatenate([rgb.astype(np.uint8), alpha], axis=2))
 
+    @classmethod
+    def solid(cls, rgb):
+        return cls(np.array([[[*rgb, 255]]], dtype=np.uint8))
+
     def bind(self, unit=0):
         glActiveTexture(GL_TEXTURE0 + unit)
         glBindTexture(GL_TEXTURE_2D, self.id)

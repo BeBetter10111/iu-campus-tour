@@ -2,6 +2,7 @@ import json
 import math
 import os
 import sys
+import types
 
 import numpy as np
 
@@ -11,7 +12,8 @@ import config
 from scene import traffic as T
 from scene.collision import CollisionWorld
 from scene.geometry2d import rings_to_edges, point_in_edges
-from scene.scene import Scene
+from scene.scene import Scene, WorldTick
+from scene.traffic_entity import TrafficEntity
 
 SQUARE = rings_to_edges([[(20, -5), (30, -5), (30, 5), (20, 5)]])
 ROADS = [{"kind": "service", "points": [[0, 0], [40, 0], [80, 0]]},
@@ -66,7 +68,7 @@ def test_pedestrians_use_paths_and_move():
 def test_scene_updates_moving_agents():
     scene = Scene()
     ts = T.build_traffic(ROADS, [SQUARE], {"cars": 1, "pedestrians": 1}, seed=3)
-    scene.traffic = ts
+    scene.add_entity(TrafficEntity(ts))
     start = [(a.x, a.z) for a in ts.agents]
 
     scene.update_dynamic(0.05, (0.0, 0.0))
@@ -200,3 +202,34 @@ def test_unseen_car_behind_is_not_dodged():
     for _ in range(10):
         ts.update(0.05)
     assert ped.dodge == 0.0 and ped.alert == 0.0
+
+
+def _fake_obj():
+    poses = []
+    return types.SimpleNamespace(visible=True, poses=poses, set_pose=lambda *pose: poses.append(pose))
+
+
+def test_traffic_entity_keeps_render_objects_in_step_with_agents():
+    ts = T.build_traffic(ROADS, [SQUARE], {"cars": 1, "pedestrians": 1}, seed=3)
+    objects = [_fake_obj() for _ in ts.agents]
+    entity = TrafficEntity(ts, objects)
+    assert entity.culled and entity.moving and entity.drawables() == objects
+    assert all(obj.poses[-1] == agent.pose() for agent, obj in zip(ts.agents, objects))
+
+    ts.agents[0].hidden = True
+    entity.update(0.05, WorldTick(player_xz=(0.0, 0.0)))
+
+    assert not objects[0].visible and objects[1].visible
+    assert all(obj.poses[-1] == agent.pose() for agent, obj in zip(ts.agents, objects))
+
+
+def test_scene_is_the_collision_source_for_traffic():
+    ts = T.build_traffic(ROADS, [SQUARE], {"cars": 0, "pedestrians": 1}, seed=5)
+    a = ts.agents[0]
+    scene = Scene()
+    scene.add_entity(TrafficEntity(ts))
+    assert scene.circles().tolist() == ts.circles().tolist()
+
+    w = CollisionWorld([])
+    w.dynamic_source = scene
+    assert w._hits_dynamic(np.array([a.x, config.EYE_HEIGHT, a.z], np.float32))

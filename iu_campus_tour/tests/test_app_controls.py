@@ -9,23 +9,33 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
 from core.app import App, Mode
+from core.player import PlayerController
+
+
+def _grounded_player(fly_mode=False):
+    camera = SimpleNamespace(
+        fly_mode=fly_mode,
+        position=np.array([0.0, config.EYE_HEIGHT, 0.0], dtype=np.float32),
+    )
+    return PlayerController(camera, collision=None, ground_at=lambda x, z: 0.0)
 
 
 def test_space_starts_a_grounded_free_mode_jump_only_once():
     app = App.__new__(App)
     app.mode = Mode.FREE
-    app.camera = SimpleNamespace(
-        fly_mode=False,
-        position=np.array([0.0, config.EYE_HEIGHT, 0.0], dtype=np.float32),
-    )
-    app.jump_velocity = 0.0
-    app._ground_at = lambda x, z: 0.0
+    app.player = _grounded_player()
 
-    app._on_key_down(pygame.K_SPACE)
-    assert app.jump_velocity == config.JUMP_SPEED
+    app._free_key(pygame.K_SPACE)
+    assert app.player.jump_velocity == config.JUMP_SPEED
 
-    app._on_key_down(pygame.K_SPACE)
-    assert app.jump_velocity == config.JUMP_SPEED
+    app._free_key(pygame.K_SPACE)
+    assert app.player.jump_velocity == config.JUMP_SPEED
+
+
+def test_no_jump_while_flying():
+    player = _grounded_player(fly_mode=True)
+    player.try_jump()
+    assert player.jump_velocity == 0.0
 
 
 def _menu_app(last):

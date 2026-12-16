@@ -190,6 +190,7 @@ def _wall_piece(groups, kind, p0, d, nrm, a, b, y0, y1, s_off, tile_w, floor_h, 
         q = p0 + d * s
         return np.array([q[0], y, q[1]])
 
+    #UV
     def uv(s, y):
         return ((s_off + s) / tile_w, y / floor_h)
 
@@ -206,6 +207,7 @@ def _wall_piece(groups, kind, p0, d, nrm, a, b, y0, y1, s_off, tile_w, floor_h, 
         rect(a, b, y0, y1)
         return
 
+    # Add the window reveals
     reveal_v, reveal_idx = groups.setdefault(layout["reveal_kind"], ([], []))
     depth = float(layout["depth"])
     inner = -n * depth

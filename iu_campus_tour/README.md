@@ -58,14 +58,23 @@ python3 -m venv .venv
 | ENTER | Leave the current stop now (otherwise the tour continues after 7 s) |
 | + / - | Change tour speed |
 
-
+### Both modes
+| Key | Function |
+|---|---|
+| T | Pause / resume the day/night cycle |
+| B | Switch specular between Phong and Blinn-Phong |
+| N | Shadows on / off |
+| F2 | Debug view: normal → shadow factor → normals |
+| I | Show technical information (FPS, position, heading) |
+| M / ESC | Back to the menu |
 
 ## What visitors see
 * **Guided tour stops:** the tour halts at each of its 5 stops for 7s, turns
   towards the main building and shows an information panel (name, floors, what is inside).
 * **Building labels:** while the tour is walking, the building in front of the camera is named on
   screen with a one-line description.
-* **Compass and clock:** the current heading and time of day are shown in the top-right corner.
+* **Compass and minimap:** the current heading is shown in the top-right corner, and a minimap in the
+  top-left corner during free exploration.
 
 ## Running the tests
 ```powershell
@@ -80,9 +89,9 @@ python3 -m venv .venv
 | `graphics/` | Matrices, shaders, meshes, textures, shadow map, building extrusion |
 | `scene/` | Campus builder, camera, light, collision, tour path, traffic |
 | `assets/shaders/` | GLSL shaders (Phong/Blinn-Phong, shadow depth, skybox, UI) |
-| `assets/data/` | OSM campus data and hand-made overrides |
-| `tools/` | `fetch_osm.py` – downloads campus data from OpenStreetMap |
+| `assets/data/` | OSM campus data (already downloaded, `campus_osm.json`) and hand-made overrides |
 | `tests/` | pytest tests |
+
 
 
 ## Asset credits

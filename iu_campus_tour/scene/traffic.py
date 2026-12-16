@@ -23,7 +23,7 @@ PED_HEAR_RANGE = 6.0
 CAR_HALF_WIDTH = 0.9
 CAR_CORRIDOR = CAR_HALF_WIDTH + 0.3 + 0.6
 ROADSIDE_MARGIN = 0.6
-DODGE_SPEED = 2.0
+DODGE_SPEED = 3.0
 DODGE_SEARCH_STEP = 0.4
 DODGE_REPLAN_SECONDS = 0.3
 TREE_CLEARANCE = 1.2
@@ -614,6 +614,7 @@ def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
     from graphics.mesh import Mesh
     from graphics.texture import Texture
     from scene.scene import SceneObject, DynamicObject
+    from scene.traffic_entity import TrafficEntity
 
     cfg = {**DEFAULTS, **(landscape.get("traffic") or {})}
     if not cfg["enabled"]:
@@ -660,10 +661,9 @@ def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
     boundary = (landscape.get("campus_boundary") or {}).get("polygon")
     if boundary:
         traffic.campus_edges = rings_to_edges([boundary])
+    objects = []
     for agent in traffic.agents:
         mesh = car_mesh(agent.variant) if agent.kind == "car" else ped_mesh()
-        agent.obj = DynamicObject(mesh, palette, specular=0.3 if agent.kind == "car" else 0.05)
-        agent.obj.set_pose(*agent.pose())
-        scene.add_dynamic(agent.obj)
-    scene.traffic = traffic
+        objects.append(DynamicObject(mesh, palette, specular=0.3 if agent.kind == "car" else 0.05))
+    scene.add_entity(TrafficEntity(traffic, objects))
     return traffic
