@@ -216,6 +216,10 @@ class App:
             self._toast("Specular: Blinn-Phong" if renderer.toggle_blinn() else "Specular: Phong")
         elif key == pygame.K_n:
             self._toast("Shadows: ON" if renderer.toggle_shadows() else "Shadows: OFF")
+        elif key == pygame.K_j:
+            self._toast("Normal maps: ON" if renderer.toggle_normal_maps() else "Normal maps: OFF")
+        elif key == pygame.K_k:
+            self._toast("Glass reflections: ON" if renderer.toggle_reflections() else "Glass reflections: OFF")
         elif key == pygame.K_F2:
             self._toast(f"Debug mode: {renderer.cycle_debug()}")
         elif key == pygame.K_i:
@@ -244,7 +248,7 @@ class App:
         scene.update_dynamic(dt, player_xz, campus_open=campus_open,
                              campus_closing=campus_open and closes_soon, day_phase=light.phase)
         light.advance(dt)
-        self.renderer.invalidate_shadows(light.update(self.camera.position) or scene.has_motion())
+        self.renderer.invalidate_shadows(scene.has_motion())
 
     def _info_lines(self):
         x, y, z = (float(v) for v in self.camera.position)
@@ -256,6 +260,8 @@ class App:
             f"Heading: {heading} ({bearing:.0f}°)",
             f"Specular: {'Blinn-Phong' if renderer.use_blinn else 'Phong'}    "
             f"Shadows: {'ON' if renderer.shadows_on else 'OFF'}",
+            f"Normal maps: {'ON' if renderer.normal_maps_on else 'OFF'}    "
+            f"Glass reflections: {'ON' if renderer.reflections_on else 'OFF'}",
             f"Debug: {renderer.debug_name}",
         ]
 

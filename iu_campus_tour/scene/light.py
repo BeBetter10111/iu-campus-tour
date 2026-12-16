@@ -3,7 +3,6 @@ import numpy as np
 import config
 from graphics import math3d as m3d
 
-WORLD_UP = np.array([0.0, 1.0, 0.0], dtype=np.float32)
 
 MIN_LIGHT_ELEVATION = 16.0
 SUNSET_COLOR = np.array((1.0, 0.55, 0.30), dtype=np.float32)
@@ -12,7 +11,6 @@ NIGHT_AMBIENT = np.array((0.24, 0.27, 0.38), dtype=np.float32)
 
 SUN_ARC = 52.0
 SUN_ARC_OFFSET = 8.0
-SHADOW_NEAR = 0.1
 
 
 def _smoothstep(e0, e1, x):
@@ -41,25 +39,12 @@ class DirectionalLight:
         self.paused = False
         self.advance(0.0)
 
-        radius = config.SHADOW_RADIUS
-        self.texel_world = 2.0 * radius / config.SHADOW_MAP_SIZE
-        self.normal_offset = config.SHADOW_NORMAL_OFFSET * self.texel_world
-        self.projection = m3d.orthographic(-radius, radius, -radius, radius,
-                                           SHADOW_NEAR, 2.0 * config.SHADOW_DISTANCE)
-        self.light_space = np.identity(4, dtype=np.float32)
-        self._key = None
-
     def daylight_in(self, seconds):
         if self.paused:
             return self.daylight
         duration = max(1.0, float(getattr(config, "DAY_NIGHT_DURATION", 240.0)))
         return _daylight(_sun_elevation((self.phase + float(seconds) / duration) % 1.0))
 
-    def _update_direction(self):
-        self.direction = _dir(self.azimuth, self.elevation)
-        forward = -self.direction
-        self._right = m3d.normalize(np.cross(forward, WORLD_UP))
-        self._up = np.cross(self._right, forward)
 
     def advance(self, dt):
         if not self.paused:
@@ -88,24 +73,6 @@ class DirectionalLight:
         self.color = color.astype(np.float32)
         day_ambient = np.array(config.AMBIENT_COLOR, dtype=np.float32)
         self.ambient = (NIGHT_AMBIENT * (1.0 - day) + day_ambient * day).astype(np.float32)
+        # Shadow maps follow the camera (graphics.cascades); the light only supplies the direction.
+        self.direction = _dir(self.azimuth, self.elevation)
 
-        previous = getattr(self, "direction", None)
-        self._update_direction()
-        if previous is None or not np.array_equal(previous, self.direction):
-            self._key = None
-
-    def update(self, focus):
-        focus = np.asarray(focus, dtype=np.float32)
-        texel = self.texel_world
-        along_right, along_up = float(focus @ self._right), float(focus @ self._up)
-        snapped_right = np.floor(along_right / texel) * texel
-        snapped_up = np.floor(along_up / texel) * texel
-        if (snapped_right, snapped_up) == self._key:
-            return False
-        self._key = (snapped_right, snapped_up)
-
-        center = (focus + self._right * (snapped_right - along_right)
-                  + self._up * (snapped_up - along_up))
-        eye = center + self.direction * config.SHADOW_DISTANCE
-        self.light_space = self.projection @ m3d.look_at(eye, center, WORLD_UP)
-        return True

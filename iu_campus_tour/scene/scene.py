@@ -21,6 +21,17 @@ class MapMarker(NamedTuple):
 
 
 NO_CIRCLES = np.zeros((0, 4), np.float32)
+NORMAL_MAP_UNIT = 3
+_flat_normal = None
+
+
+# Textures without a normal map get this 1x1 "straight up" one, so the shader needs no branch.
+def flat_normal_map():
+    global _flat_normal
+    if _flat_normal is None:
+        from graphics.texture import Texture
+        _flat_normal = Texture(np.array([[[128, 128, 255, 255]]], np.uint8))
+    return _flat_normal
 
 
 # Anything that moves on its own. Register with Scene.add_entity; drawing, shadows,
@@ -153,10 +164,11 @@ class Scene:
         self._draw(shader, self._visible_static(frustum), depth=False)
         self._draw_entities(shader, False, eye, getattr(config, "DYNAMIC_DRAW_DISTANCE", None), frustum)
 
-    # No frustum here: casters outside the view still throw shadows into it.
-    def draw_depth(self, shader, eye=None):
-        self._draw(shader, self.objects, depth=True)
-        self._draw_entities(shader, True, eye, getattr(config, "DYNAMIC_SHADOW_DISTANCE", None))
+    # frustum here is a shadow cascade's box (graphics.cascades.caster_planes), open toward the sun,
+    # so casters outside the camera view still throw shadows into it.
+    def draw_depth(self, shader, eye=None, frustum=None):
+        self._draw(shader, self._visible_static(frustum), depth=True)
+        self._draw_entities(shader, True, eye, getattr(config, "DYNAMIC_SHADOW_DISTANCE", None), frustum)
 
     def _draw_entities(self, shader, depth, eye, max_dist, frustum=None):
         near = self._visible_dynamic(self._entity_drawables(culled=False), frustum)
@@ -180,7 +192,10 @@ class Scene:
                 if dist_sq > max_dist_sq:
                     continue
             if not depth and obj.texture is not last_texture:
+                # Look up (and maybe create) the normal map first: creating a texture binds it to the active unit.
+                normal_map = getattr(obj.texture, "normal_map", None) or flat_normal_map()
                 obj.texture.bind(0)
+                normal_map.bind(NORMAL_MAP_UNIT)
                 last_texture = obj.texture
             shader.set_mat4("uModel", obj.model)
             if not depth:

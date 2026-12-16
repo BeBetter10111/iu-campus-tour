@@ -44,11 +44,32 @@ DAY_NIGHT_START_PHASE = 0.5
 CAMPUS_CLOSE_DAYLIGHT = 0.5
 CAMPUS_EVACUATE_SECONDS = 70.0
 
-SHADOW_MAP_SIZE = 4096
-SHADOW_RADIUS = 120.0
-SHADOW_DISTANCE = 150.0
-SHADOW_BIAS = 0.0002
+# Cascaded shadow maps: the view is cut into SHADOW_CASCADES depth slices up to SHADOW_MAX_DISTANCE,
+# each with its own SHADOW_MAP_SIZE² map, so near shadows get small texels and far ones still exist.
+SHADOW_MAP_SIZE = 2048
+SHADOW_CASCADES = 4
+SHADOW_MAX_DISTANCE = 250.0
+# 1 = logarithmic splits (sharpest near), 0 = even splits.
+SHADOW_SPLIT_BLEND = 0.75
+# Extra depth toward the sun so tall casters outside a slice still shadow it (30 m roof at 16° sun ≈ 110 m).
+SHADOW_CASTER_MARGIN = 120.0
+# Acne fixes, both in texels of the cascade being sampled.
+SHADOW_BIAS_TEXELS = 1.5
 SHADOW_NORMAL_OFFSET = 1.0
+# Fraction of each slice cross-faded into the next cascade.
+SHADOW_CASCADE_BLEND = 0.1
+# Cascades from this index on (beyond ~35 m) redraw at most every SHADOW_FAR_CASCADE_INTERVAL frames.
+# 3 keeps the frame cost close to the old single map; 1 redraws every cascade every frame.
+SHADOW_FAR_CASCADE_START = 2
+SHADOW_FAR_CASCADE_INTERVAL = 3
+
+# Normal maps (J toggles): scales the tilt of every normal map at draw time.
+NORMAL_MAP_STRENGTH = 1.0
+# Window glass reflecting the sky (K toggles). GLASS_REFLECT: share of sky seen head-on;
+# GLASS_F0: Fresnel reflectance at normal incidence; GLASS_SHININESS: sharpness of the sun glint.
+GLASS_REFLECT = 0.35
+GLASS_F0 = 0.08
+GLASS_SHININESS = 256.0
 
 DYNAMIC_DRAW_DISTANCE = 180.0
 DYNAMIC_SHADOW_DISTANCE = 90.0

@@ -198,15 +198,108 @@ def _make(kind):
     return img
 
 
+# Normal maps -------------------------------------------------------------------------------------
+# Heights are in texels; a step of 1 texel across 1 texel tilts the normal 45° at strength 1.
+FACADE_RELIEF = {
+    FRAME: 0.9, IU_FRAME: 0.9, (110, 70, 46): 0.7,
+    WHITE: 0.45, MAROON_BAND: 0.3, IU_RED_DARK: 0.3, (120, 120, 116): 0.25,
+}
+GLASS_DEPTH = -0.8
+# Reflectivity per glass colour. The IU building's orange glass keeps some of its colour;
+# the dark crown panels on the IU tower read as glass too.
+GLASS_COLORS = {GLASS: 1.0, IU_GLASS: 0.55, (52, 54, 60): 1.0}
+PLASTER_NOISE = 0.035
+FACADE_STRENGTH = 1.4
+# Relief from brightness for textures without a hand-made height (signs, logos, loaded images).
+LUMA_KINDS = {"iu_sign", "iu_logo", "stone"}
+GROUND_RELIEF = {"grass": 0.9, "asphalt": 0.9, "asphalt_marked": 0.9, "paving": 1.3,
+                 "concrete": 0.7, "crossing": 0.9, "sidewalk": 1.2}
+
+
+def _luma(rgb):
+    return rgb[..., :3].astype(np.float64) @ np.array([0.299, 0.587, 0.114])
+
+
+# Tangent-space normal map (RGBA uint8) from a height field. Rows run along +v and columns along +u,
+# so pass arrays in GL orientation (row 0 = v 0). Edges wrap because textures tile.
+def height_to_normal(height, strength=1.0):
+    h = np.asarray(height, np.float64)
+    gx = 0.5 * (np.roll(h, -1, axis=1) - np.roll(h, 1, axis=1))
+    gy = 0.5 * (np.roll(h, -1, axis=0) - np.roll(h, 1, axis=0))
+    # Sobel-style smoothing across the derivative so single-texel noise doesn't sparkle.
+    gx = (np.roll(gx, 1, axis=0) + 2 * gx + np.roll(gx, -1, axis=0)) / 4
+    gy = (np.roll(gy, 1, axis=1) + 2 * gy + np.roll(gy, -1, axis=1)) / 4
+    n = np.stack([-gx * strength, -gy * strength, np.ones_like(h)], axis=-1)
+    n /= np.linalg.norm(n, axis=-1, keepdims=True)
+    return _to_rgba((n * 0.5 + 0.5) * 255.0 + 0.5)
+
+
+def _luma_height(rgb, amplitude=1.0):
+    luma = _luma(rgb)
+    return (luma - luma.mean()) / (luma.std() + 1e-6) * amplitude
+
+
+def _plaster(h, w, rng):
+    side = max(8, min(h, w))
+    noise = _periodic_noise(side, 0.6, rng)
+    return np.tile(noise, (h // side + 1, w // side + 1))[:h, :w]
+
+
+# (height, glass) for a generated facade image in image orientation (row 0 = top).
+def facade_maps(kind, img):
+    rgb = np.asarray(img.convert("RGB")).astype(np.int16)
+    h, w = rgb.shape[:2]
+    if kind in LUMA_KINDS:
+        return _luma_height(rgb, 0.6), np.zeros((h, w))
+
+    def is_color(color):
+        return np.all(rgb == np.array(color, np.int16), axis=-1)
+
+    height = np.zeros((h, w))
+    for color, relief in FACADE_RELIEF.items():
+        height[is_color(color)] = relief
+    glass = np.zeros((h, w))
+    if kind == "iu_glass":
+        glass[~(is_color((110, 70, 46)) | is_color(IU_FRAME))] = GLASS_COLORS[IU_GLASS]
+    else:
+        for color, reflectivity in GLASS_COLORS.items():
+            glass[is_color(color)] = reflectivity
+    pane = glass > 0.0
+    height[pane] = GLASS_DEPTH
+    height[~pane] += _plaster(h, w, np.random.default_rng(len(kind)))[~pane] * PLASTER_NOISE
+    return height, glass
+
+
+# Glass reflectivity rides in the albedo alpha: 255 = opaque wall, 0 = fully reflective glass.
+def with_glass_alpha(rgba, glass):
+    out = np.array(rgba, np.uint8, copy=True)
+    out[..., 3] = np.round(255.0 * (1.0 - np.clip(glass, 0.0, 1.0))).astype(np.uint8)
+    return out
+
+
+def _with_normal_map(texture, normal_rgba):
+    texture.normal_map = Texture(normal_rgba)
+    return texture
+
+
+def facade_arrays(kind):
+    loaded = _load_image(f"facade_{kind}", "RGB")
+    if loaded is not None:
+        return loaded, height_to_normal(_luma_height(loaded, 0.5), FACADE_STRENGTH)
+    img = _make(kind)
+    height, glass = facade_maps(kind, img)
+    flip = Image.Transpose.FLIP_TOP_BOTTOM
+    albedo = with_glass_alpha(np.asarray(img.convert("RGBA").transpose(flip)), glass[::-1])
+    return albedo, height_to_normal(height[::-1], FACADE_STRENGTH)
+
+
 _cache = {}
 
 
 def facade_texture(kind="plain"):
     if kind not in _cache:
-        arr = _load_image(f"facade_{kind}", "RGB")
-        if arr is None:
-            arr = np.asarray(_make(kind).convert("RGBA").transpose(Image.Transpose.FLIP_TOP_BOTTOM))
-        _cache[kind] = Texture(arr)
+        albedo, normal = facade_arrays(kind)
+        _cache[kind] = _with_normal_map(Texture(albedo), normal)
     return _cache[kind]
 
 
@@ -314,7 +407,9 @@ _ground_cache = {}
 def ground_texture(kind):
     if kind not in _ground_cache:
         arr = _load_image(f"ground_{kind}", "RGBA")
-        _ground_cache[kind] = Texture(arr if arr is not None else _GROUND[kind]())
+        arr = arr if arr is not None else _GROUND[kind]()
+        normal = height_to_normal(_luma_height(arr), GROUND_RELIEF.get(kind, 1.0))
+        _ground_cache[kind] = _with_normal_map(Texture(arr), normal)
     return _ground_cache[kind]
 
 
