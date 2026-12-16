@@ -9,7 +9,8 @@ from core.renderer import Renderer
 from core.timer import Timer
 from core.tour_session import TourSession
 from core.window import Window
-from scene.camera import FirstPersonCamera
+from scene.avatar import Avatar
+from scene.camera import FirstPersonCamera, ThirdPersonCamera
 from scene.campus import build_campus
 from scene.collision import CollisionWorld
 from scene.minimap import campus_minimap
@@ -52,6 +53,9 @@ class App:
         spawn_yaw = getattr(scene, "spawn_yaw", DEFAULT_SPAWN_YAW)
         self.camera = FirstPersonCamera(position=spawn_pos, yaw=spawn_yaw)
         self.player = PlayerController(self.camera, self.collision, ground_at, spawn_pos, spawn_yaw)
+        self.view_camera = ThirdPersonCamera(self.camera, self.collision, ground_at)
+        self.avatar = scene.add_entity(Avatar(self.camera, self.player))
+        self.third_person = False
 
         places = load_places(config.DATA_DIR / "places.json")
         self.tour = TourSession(scene, places, height_fn=ground_at, clear_fn=self.player.spot_is_clear)
@@ -116,6 +120,8 @@ class App:
                 self._on_key_down(event.key)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 self._on_click(event.pos)
+            elif event.type == pygame.MOUSEWHEEL and self._third_person_view:
+                self.view_camera.zoom(-event.y)
 
     def _on_click(self, pos):
         if self.mode == Mode.MENU:
@@ -191,6 +197,15 @@ class App:
             self._toast("Returned to spawn point")
         elif key == pygame.K_h:
             self.hud.toggle_help()
+        elif key == pygame.K_v:
+            self.third_person = not self.third_person
+            if self.third_person:
+                self.view_camera.snap()
+            self._toast("View: third person (wheel to zoom)" if self.third_person else "View: first person")
+
+    @property
+    def _third_person_view(self):
+        return self.mode == Mode.FREE and getattr(self, "third_person", False)
 
     def _common_key(self, key):
         renderer = self.renderer
@@ -211,10 +226,13 @@ class App:
         if self.mode == Mode.FREE:
             mouse_delta = pygame.mouse.get_rel() if self.mouse_captured else None
             self.player.update(keys, mouse_delta, dt)
+            if self._third_person_view:
+                self.view_camera.update(dt)
         elif self.mode == Mode.TOUR:
             pygame.mouse.get_rel()
             self.tour.update(self.camera, dt, self.scene.circles())
 
+        self.avatar.visible = self._third_person_view and not self.view_camera.too_close
         self._update_world(dt)
         self.hud.update(dt, self.mode, self._info_lines)
 
@@ -242,7 +260,8 @@ class App:
         ]
 
     def _render(self):
-        self.renderer.render_world(self.scene, self.skybox, self.camera, self.light)
+        view = self.view_camera if self._third_person_view else self.camera
+        self.renderer.render_world(self.scene, self.skybox, view, self.light)
         self.hud.draw(self.window.width, self.window.height, self.mode, self.camera,
                       last_mode=self._last_active_mode, mouse_captured=self.mouse_captured,
                       tour=self.tour, markers=self.scene.map_markers())

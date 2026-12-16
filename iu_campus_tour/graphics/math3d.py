@@ -85,3 +85,11 @@ def boxes_in_frustum(planes, centers, half_extents):
     # Distance of each box's most-inside corner to each plane; one negative distance means fully outside.
     reach = half_extents @ np.abs(normals).T
     return np.all(centers @ normals.T + offsets + reach >= 0.0, axis=1)
+
+
+def rotate_z(angle):
+    c, s = np.cos(angle), np.sin(angle)
+    m = np.identity(4, dtype=F32)
+    m[0, 0], m[0, 1] = c, -s
+    m[1, 0], m[1, 1] = s, c
+    return m

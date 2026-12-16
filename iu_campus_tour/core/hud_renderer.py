@@ -10,6 +10,7 @@ HELP_LINES = [
     "Controls",
     "W A S D: move    Shift: run",
     "SPACE: jump    TAB: release mouse",
+    "V: 1st/3rd person    Wheel: zoom",
     "M: menu    H: hide help",
 ]
 

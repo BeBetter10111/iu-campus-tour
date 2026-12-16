@@ -51,6 +51,29 @@ class CollisionWorld:
                 return True
         return False
 
+    # How far a small box of half-size radius can travel from start toward end before touching an obstacle.
+    def clear_distance(self, start, end, radius=0.2, step=0.2):
+        start = np.asarray(start, np.float32)
+        span = np.asarray(end, np.float32) - start
+        length = float(np.linalg.norm(span))
+        if length < 1e-6 or len(self.aabb_mins) == 0:
+            return length
+        t = np.append(np.arange(step, length, step), length)
+        points = start + span[None, :] * (t / length)[:, None]
+        overlap = np.all((points[:, None, :] - radius < self.aabb_maxs[None])
+                         & (points[:, None, :] + radius > self.aabb_mins[None]), axis=2)
+        for k in np.flatnonzero(overlap.any(axis=1)):
+            if self._point_blocked(points[k], radius, np.flatnonzero(overlap[k])):
+                return float(t[k - 1]) if k else 0.0
+        return length
+
+    def _point_blocked(self, point, radius, candidates):
+        for i in candidates:
+            edges = getattr(self.owners[i], "footprint_edges", None)
+            if edges is None or circle_hits_rings(float(point[0]), float(point[2]), radius, edges):
+                return True
+        return False
+
     def _hits_dynamic(self, pos, cur=None):
         source = self.dynamic_source
         if source is None:

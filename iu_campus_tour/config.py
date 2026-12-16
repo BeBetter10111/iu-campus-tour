@@ -58,6 +58,19 @@ FRUSTUM_CULLING = True
 PLAYER_RADIUS = 0.3
 PLAYER_HEAD_GAP = 0.2
 
+# Third-person view (Free mode, V to toggle). Distances in metres behind the shoulder.
+TP_DISTANCE = 3.5
+TP_MIN_DISTANCE = 1.5
+TP_MAX_DISTANCE = 8.0
+TP_ZOOM_STEP = 0.5
+TP_SHOULDER_OFFSET = 0.55
+TP_PIVOT_DROP = 0.15
+# How fast the camera slides back out after a wall pushed it in (1/s).
+TP_RETURN_RATE = 4.0
+# Below this boom length the avatar is hidden so it doesn't fill the screen.
+TP_HIDE_DISTANCE = 0.6
+AVATAR_TURN_RATE = 540.0
+
 TOUR_SPEED = 15.0
 TOUR_LOOK_AHEAD = 6.0
 TOUR_LOOK_SMOOTH = 3.0
