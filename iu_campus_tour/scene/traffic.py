@@ -48,6 +48,16 @@ PALETTE = [
 PALETTE_N = 8
 CELL = 4
 
+# Blockers index their boxes on a grid of this cell size (metres) for _near lookups.
+BLOCKER_GRID_CELL = 16.0
+# Widest _near margin the grid answers; wider ones scan every box.
+BLOCKER_GRID_MARGIN = 1.0
+# Cell sizes (metres) of the per-step agent grids: all agents for _blocked, cars for _car_threats.
+AGENT_GRID_CELL = 8.0
+CAR_GRID_CELL = 24.0
+# Added to grid query radii so rounding never drops an agent the exact test would keep.
+GRID_SLACK = 0.01
+
 COLOR_TYRE = 8
 COLOR_GLASS = 9
 
@@ -75,14 +85,100 @@ class Blockers(list):
             if len(e) else (np.inf, np.inf, -np.inf, -np.inf)
             for e in self
         ]
+        # Grid cell -> indices of the boxes (grown by BLOCKER_GRID_MARGIN) that overlap it, in order.
+        self._cells = defaultdict(list)
+        for i, (x0, z0, x1, z1) in enumerate(self.boxes):
+            if not np.isfinite(x0):
+                continue
+            for cx in range(_grid_cell(x0 - BLOCKER_GRID_MARGIN), _grid_cell(x1 + BLOCKER_GRID_MARGIN) + 1):
+                for cz in range(_grid_cell(z0 - BLOCKER_GRID_MARGIN), _grid_cell(z1 + BLOCKER_GRID_MARGIN) + 1):
+                    self._cells[(cx, cz)].append(i)
+
+    def near(self, x, z, margin=0.0):
+        if margin <= BLOCKER_GRID_MARGIN:
+            candidates = self._cells.get((_grid_cell(x), _grid_cell(z)), ())
+        else:
+            candidates = range(len(self))
+        boxes = self.boxes
+        out = []
+        for i in candidates:
+            x0, z0, x1, z1 = boxes[i]
+            if x0 - margin <= x <= x1 + margin and z0 - margin <= z <= z1 + margin:
+                out.append(self[i])
+        return out
+
+
+def _grid_cell(v):
+    return math.floor(v / BLOCKER_GRID_CELL)
 
 
 def _near(blockers, x, z, margin=0.0):
-    boxes = getattr(blockers, "boxes", None)
-    if boxes is None:
-        return blockers
-    return [edges for edges, (x0, z0, x1, z1) in zip(blockers, boxes)
-            if x0 - margin <= x <= x1 + margin and z0 - margin <= z <= z1 + margin]
+    near = getattr(blockers, "near", None)
+    return blockers if near is None else near(x, z, margin)
+
+
+# Agent indices bucketed by grid cell; query returns a sorted superset of those within a square.
+class AgentGrid:
+
+    def __init__(self, cell_size):
+        self.cell_size = cell_size
+        self.cells = defaultdict(list)
+        self.cell_of = {}
+
+    def _cell(self, x, z):
+        return math.floor(x / self.cell_size), math.floor(z / self.cell_size)
+
+    def place(self, i, x, z):
+        cell = self._cell(x, z)
+        old = self.cell_of.get(i)
+        if old == cell:
+            return
+        if old is not None:
+            self.cells[old].remove(i)
+        self.cells[cell].append(i)
+        self.cell_of[i] = cell
+
+    # Indices whose position may lie within radius of (x, z) on both axes.
+    def query(self, x, z, radius):
+        radius += GRID_SLACK
+        size, floor = self.cell_size, math.floor
+        x0, x1 = floor((x - radius) / size), floor((x + radius) / size)
+        z0, z1 = floor((z - radius) / size), floor((z + radius) / size)
+        cells, found = self.cells, []
+        for cx in range(x0, x1 + 1):
+            for cz in range(z0, z1 + 1):
+                bucket = cells.get((cx, cz))
+                if bucket:
+                    found += bucket
+        found.sort()
+        return found
+
+
+# The agents of one TrafficSystem step, gridded so _blocked and _car_threats only look at nearby
+# ones. cars lines up with car_grid's indices. Call moved(i) after self[i] changes x/z.
+class Crowd(list):
+
+    def __init__(self, agents):
+        super().__init__(agents)
+        # Widest radius + circle extent of any agent: the most a neighbour adds to _blocked's reach.
+        self.max_reach = max((a.radius + (a.length / 2 if a.length > a.radius else a.radius) for a in self),
+                             default=0.0)
+        self.grid = AgentGrid(AGENT_GRID_CELL)
+        self.car_grid = AgentGrid(CAR_GRID_CELL)
+        self.cars = []
+        self._car_slot = {}
+        for i, agent in enumerate(self):
+            if agent.kind == "car":
+                self._car_slot[i] = len(self.cars)
+                self.cars.append(agent)
+            self.moved(i)
+
+    def moved(self, i):
+        agent = self[i]
+        self.grid.place(i, agent.x, agent.z)
+        slot = self._car_slot.get(i)
+        if slot is not None:
+            self.car_grid.place(slot, agent.x, agent.z)
 
 
 def _part(cx, cy, cz, sx, sy, sz, colour):
@@ -232,7 +328,9 @@ class Agent:
         self.s = max(0.0, self._edge_len - self.s)
         self._set_edge(a, b)
 
-    def _car_threats(self, cars):
+    def _car_threats(self, cars, crowd=None):
+        if crowd is not None:
+            cars = [cars[k] for k in crowd.car_grid.query(self.x, self.z, PED_SEE_RANGE)]
         dx, dz = self._dir
         rx, rz = -dz, dx
         bx, bz = self.node[0] + dx * self.s, self.node[1] + dz * self.s
@@ -304,8 +402,8 @@ class Agent:
                 off -= side * DODGE_SEARCH_STEP
         return None
 
-    def _avoid_cars(self, dt, cars, blockers, trees):
-        seen, near = self._car_threats(cars)
+    def _avoid_cars(self, dt, cars, blockers, trees, crowd=None):
+        seen, near = self._car_threats(cars, crowd)
         if seen:
             self.alert = 1.0
             self._replan -= dt
@@ -331,7 +429,9 @@ class Agent:
         if self.kind == "ped":
             if cars is None:
                 cars = [o for o in others if o.kind == "car"]
-            self._avoid_cars(dt, cars, blockers, trees)
+            # A Crowd's own car list lines up with its car grid, so _car_threats can use it.
+            crowd = others if getattr(others, "cars", None) is cars else None
+            self._avoid_cars(dt, cars, blockers, trees, crowd)
             if self.alert > 0.0:
                 self.speed = 0.0
                 self.wait = 0.0
@@ -388,6 +488,8 @@ class Agent:
         c, s = math.cos(self.yaw), math.sin(self.yaw)
         circles = [(player[0], player[1], 0.35)] if player is not None else []
         x, z, base = self.x, self.z, gap + self.length / 2 + half_w
+        if isinstance(others, Crowd):
+            others = [others[i] for i in others.grid.query(x, z, base + others.max_reach)]
         for other in others:
             if other is self:
                 continue
@@ -473,26 +575,29 @@ class TrafficSystem:
     def update(self, dt, player_xz=None):
         dt = min(dt, 0.1)
         if not (self.closed or self.closing):
-            for agent in self.agents:
-                agent.update(dt, self.agents, player_xz, self.blockers, self.trees, self.cars)
+            crowd = Crowd(self.agents)
+            for i, agent in enumerate(crowd):
+                agent.update(dt, crowd, player_xz, self.blockers, self.trees, crowd.cars)
+                crowd.moved(i)
             return
         if self._closed_blockers is None:
             self._closed_blockers = Blockers(list(self.blockers) + [self.campus_edges])
-        active = [a for a in self.agents if not a.hidden]
-        active_cars = [a for a in active if a.kind == "car"]
-        for agent in active:
+        crowd = Crowd([a for a in self.agents if not a.hidden])
+        for i, agent in enumerate(crowd):
             if agent.exit_dist is not None:
-                agent.update(dt, active, player_xz, self.blockers, self.trees, active_cars)
+                agent.update(dt, crowd, player_xz, self.blockers, self.trees, crowd.cars)
+                crowd.moved(i)
                 if not self._inside(agent):
                     agent.exit_dist = None
                 continue
             before = dict(agent.__dict__)
-            agent.update(dt, active, player_xz, self._closed_blockers, self.trees, active_cars)
+            agent.update(dt, crowd, player_xz, self._closed_blockers, self.trees, crowd.cars)
             if self._inside(agent):
                 agent.__dict__.update(before)
                 agent.turn_around()
                 agent.gate_turns += 1
                 agent.hidden = agent.gate_turns >= 2
+            crowd.moved(i)
 
     def circles(self):
         rows = [(x, z, r, agent.top) for agent in self.agents if not agent.hidden

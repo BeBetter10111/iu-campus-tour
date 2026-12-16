@@ -1,3 +1,4 @@
+import math
 from typing import NamedTuple, Protocol
 
 import numpy as np
@@ -89,12 +90,20 @@ class DynamicObject:
         self.normal_matrix = np.identity(3, dtype=np.float32)
         self.visible = True
 
+    # Same result as translate @ rotate_y(yaw) @ rotate_x(roll), written out to skip small numpy products.
     def set_pose(self, x, y, z, yaw_deg, roll_deg=0.0):
-        rotation = m3d.rotate_y(np.radians(yaw_deg))
+        yaw = math.radians(yaw_deg)
+        c, s = math.cos(yaw), math.sin(yaw)
         if roll_deg:
-            rotation = rotation @ m3d.rotate_x(np.radians(roll_deg))
-        self.model = (m3d.translate(x, y, z) @ rotation).astype(np.float32)
-        self.normal_matrix = np.ascontiguousarray(rotation[:3, :3], dtype=np.float32)
+            roll = math.radians(roll_deg)
+            cr, sr = math.cos(roll), math.sin(roll)
+            rows = ((c, s * sr, s * cr), (0.0, cr, -sr), (-s, c * sr, c * cr))
+        else:
+            rows = ((c, 0.0, s), (0.0, 1.0, 0.0), (-s, 0.0, c))
+        (r00, r01, r02), (r10, r11, r12), (r20, r21, r22) = rows
+        self.model = np.array(((r00, r01, r02, x), (r10, r11, r12, y), (r20, r21, r22, z),
+                               (0.0, 0.0, 0.0, 1.0)), np.float32)
+        self.normal_matrix = np.array(rows, np.float32)
 
 
 # World-space bounding boxes of meshes under their model matrices: (centers, half extents).
