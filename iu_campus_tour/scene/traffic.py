@@ -1,13 +1,15 @@
 import heapq
 import math
-from collections import defaultdict
+from collections import defaultdict, deque
 
 import numpy as np
 
 from graphics.mesh import _BOX_FACES
 from graphics.roads import merge_meshes
 from scene.geometry2d import point_in_edges, dist_to_edges, circle_hits_rings, rings_to_edges
-from scene.tour_route import _key, build_graph
+from scene.tour_route import _key, build_graph, shortest_path
+from scene.traffic_signals import (COMMIT_DIST, SIGNAL_BRAKE, SIGNAL_LOOKAHEAD, SIGNAL_MAX, STOP_BACK,
+                                   place_signals)
 
 CAR_KINDS = {"service", "residential", "tertiary", "tertiary_link", "unclassified"}
 PED_KINDS = {"footway", "path", "pedestrian", "cycleway", "track", "service"}
@@ -34,8 +36,13 @@ GHOST_SECONDS = 3.0
 PED_CROSSING_SPEEDUP = 1.8
 EXIT_SPEEDUP = 2.0
 
+# Agents plan routes to random destinations at least this far (metres) from where they plan.
+ROUTE_MIN_DIST = {"car": 80.0, "ped": 40.0}
+DESTINATION_TRIES = 8
+
 DEFAULTS = {"enabled": True, "cars": 30, "pedestrians": 100, "parked_cars": 30,
-            "car_speed": 6.0, "ped_speed": 1.3, "seed": 2000}
+            "car_speed": 6.0, "ped_speed": 1.3, "seed": 2000,
+            "signals": True, "signals_max": SIGNAL_MAX}
 
 PALETTE = [
     (200, 40, 40), (40, 90, 190), (235, 235, 235), (30, 30, 35), (190, 190, 195), (230, 190, 40),
@@ -44,6 +51,7 @@ PALETTE = [
     (235, 190, 150), (120, 80, 55), (60, 60, 70), (50, 70, 120),
     (230, 230, 230), (210, 90, 70), (70, 130, 190), (240, 200, 70),
     (90, 160, 100), (180, 110, 190), (45, 45, 50), (110, 85, 60),
+    (255, 45, 35), (255, 200, 30), (60, 255, 110), (40, 40, 42), (28, 30, 32),
 ]
 PALETTE_N = 8
 CELL = 4
@@ -60,6 +68,9 @@ GRID_SLACK = 0.01
 
 COLOR_TYRE = 8
 COLOR_GLASS = 9
+SIGNAL_LIT_COLORS = {"red": 24, "yellow": 25, "green": 26}
+COLOR_SIGNAL_OFF = 27
+COLOR_SIGNAL_HOUSING = 28
 
 
 def palette_image():
@@ -231,6 +242,25 @@ def usable_graph(roads, kinds, blockers, bounds=None):
     return out
 
 
+# (node -> component id, component id -> its nodes) for the connected parts of a graph.
+def graph_components(graph):
+    comp_of, members = {}, []
+    for start in graph:
+        if start in comp_of:
+            continue
+        cid, stack, nodes = len(members), [start], []
+        comp_of[start] = cid
+        while stack:
+            node = stack.pop()
+            nodes.append(node)
+            for n in graph[node]:
+                if n not in comp_of:
+                    comp_of[n] = cid
+                    stack.append(n)
+        members.append(nodes)
+    return comp_of, members
+
+
 class Agent:
 
     def __init__(self, kind, graph, rng, node, nxt, speed, lane, radius, length, top, colour_variant):
@@ -254,6 +284,11 @@ class Agent:
         self.hidden = False
         self.gate_turns = 0
         self.exit_dist = None
+        # Nodes still to visit after nxt, ending at destination.
+        self.route = deque()
+        self.destination = None
+        self.components = None
+        self.at_light = False
         self._edge_len = 1.0
         self._set_edge(node, nxt)
         self.x, self.z = self._target()
@@ -289,6 +324,16 @@ class Agent:
             way_out = self._exit_step(here)
             if way_out is not None:
                 return way_out
+        if not self.route:
+            self._pick_destination()
+        if self.route:
+            step = self.route.popleft()
+            if step in self.graph[here]:
+                return step
+            self.route.clear()
+        return self._wander(here, came_from)
+
+    def _wander(self, here, came_from):
         options = [n for n in self.graph[here] if n != came_from]
         if not options:
             return came_from
@@ -300,6 +345,55 @@ class Agent:
             weights.append(math.exp(2.0 * straightness))
         weights = np.array(weights) / sum(weights)
         return options[int(self.rng.choice(len(options), p=weights))]
+
+    def _pick_destination(self):
+        if self.components is None:
+            self.components = graph_components(self.graph)
+        comp_of, members = self.components
+        cid = comp_of.get(self.nxt)
+        if cid is None or len(members[cid]) < 2:
+            return
+        nodes, here = members[cid], self.nxt
+        min_dist = ROUTE_MIN_DIST.get(self.kind, 40.0)
+        dest = None
+        for _ in range(DESTINATION_TRIES):
+            dest = nodes[int(self.rng.integers(len(nodes)))]
+            if dest != here and math.hypot(dest[0] - here[0], dest[1] - here[1]) >= min_dist:
+                break
+        if dest == here:
+            return
+        self.plan_route(dest)
+
+    # Route from nxt to dest along the shortest path; it starts after nxt is reached.
+    def plan_route(self, dest):
+        self.destination = dest
+        self.route = deque(shortest_path(self.graph, self.nxt, dest)[1:])
+
+    def _signal_ahead(self, signals):
+        dist = self._edge_len - self.s
+        prev, node = self.node, self.nxt
+        upcoming = iter(self.route) if self.exit_dist is None else iter(())
+        while True:
+            signal = signals.get(node)
+            if signal is not None:
+                return signal, prev, dist
+            step = next(upcoming, None)
+            if step is None or dist > SIGNAL_LOOKAHEAD:
+                return None
+            dist += math.hypot(step[0] - node[0], step[1] - node[1])
+            prev, node = node, step
+
+    # Distance the car may still cover before a light that tells it to stop, or None.
+    def _light_limit(self, signals):
+        found = self._signal_ahead(signals) if signals else None
+        if found is None:
+            return None
+        signal, leg, dist = found
+        state = signal.state(leg)
+        to_line = dist - STOP_BACK
+        if to_line < 0.0 or state == "green" or (state == "yellow" and to_line <= COMMIT_DIST):
+            return None
+        return to_line
 
     def _exit_step(self, here):
         if self.exit_dist.get(here) == 0.0:
@@ -318,12 +412,14 @@ class Agent:
 
     def head_for_exit(self, exit_dist):
         self.exit_dist = exit_dist
+        self.route.clear()
         ahead = (self._edge_len - self.s) + exit_dist.get(self.nxt, math.inf)
         behind = self.s + exit_dist.get(self.node, math.inf)
         if behind < ahead:
             self.turn_around()
 
     def turn_around(self):
+        self.route.clear()
         a, b = self.nxt, self.node
         self.s = max(0.0, self._edge_len - self.s)
         self._set_edge(a, b)
@@ -425,7 +521,7 @@ class Agent:
         diff = self.dodge_target - self.dodge
         self.dodge += max(-step, min(step, diff))
 
-    def update(self, dt, others, player, blockers, trees=None, cars=None):
+    def update(self, dt, others, player, blockers, trees=None, cars=None, signals=None):
         if self.kind == "ped":
             if cars is None:
                 cars = [o for o in others if o.kind == "car"]
@@ -441,8 +537,12 @@ class Agent:
         blocked = self._blocked(others, player)
         if self.kind == "ped" and self.crossing:
             blocked = False
+        limit = self._light_limit(signals) if self.kind == "car" else None
+        # Queued behind a light is not stuck, so it never counts towards going ghost.
+        self.at_light = limit is not None
         if blocked and self.ghost <= 0.0:
-            self.wait += dt
+            if not self.at_light:
+                self.wait += dt
             if self.wait > BLOCKED_GIVE_UP:
                 self.ghost, self.wait = GHOST_SECONDS, 0.0
         else:
@@ -454,9 +554,15 @@ class Agent:
             want = self.base_speed * PED_CROSSING_SPEEDUP
         if self.exit_dist is not None and want > 0.0:
             want *= EXIT_SPEEDUP
+        if limit is not None:
+            want = min(want, math.sqrt(2.0 * SIGNAL_BRAKE * limit))
         response = 6.0 if want == 0.0 else 2.5
         self.speed += (want - self.speed) * min(1.0, response * dt)
-        self.s += self.speed * dt
+        advance = self.speed * dt
+        if limit is not None and advance > limit:
+            advance = limit
+            self.speed = advance / dt if dt > 0.0 else 0.0
+        self.s += advance
 
         while self.s >= self._edge_len:
             self.s -= self._edge_len
@@ -530,8 +636,10 @@ def exit_distances(graph, campus_edges):
 
 
 class TrafficSystem:
-    def __init__(self, agents, blockers, trees=None, campus_edges=None):
+    def __init__(self, agents, blockers, trees=None, campus_edges=None, signals=()):
         self.agents = agents
+        self.signals = list(signals)
+        self.signal_at = {signal.node: signal for signal in self.signals}
         self.blockers = blockers if isinstance(blockers, Blockers) else Blockers(blockers)
         self.trees = np.asarray(trees if trees is not None else [], np.float32).reshape(-1, 3)
         self.cars = [a for a in agents if a.kind == "car"]
@@ -574,10 +682,12 @@ class TrafficSystem:
 
     def update(self, dt, player_xz=None):
         dt = min(dt, 0.1)
+        for signal in self.signals:
+            signal.update(dt)
         if not (self.closed or self.closing):
             crowd = Crowd(self.agents)
             for i, agent in enumerate(crowd):
-                agent.update(dt, crowd, player_xz, self.blockers, self.trees, crowd.cars)
+                agent.update(dt, crowd, player_xz, self.blockers, self.trees, crowd.cars, self.signal_at)
                 crowd.moved(i)
             return
         if self._closed_blockers is None:
@@ -585,13 +695,14 @@ class TrafficSystem:
         crowd = Crowd([a for a in self.agents if not a.hidden])
         for i, agent in enumerate(crowd):
             if agent.exit_dist is not None:
-                agent.update(dt, crowd, player_xz, self.blockers, self.trees, crowd.cars)
+                agent.update(dt, crowd, player_xz, self.blockers, self.trees, crowd.cars, self.signal_at)
                 crowd.moved(i)
                 if not self._inside(agent):
                     agent.exit_dist = None
                 continue
             before = dict(agent.__dict__)
-            agent.update(dt, crowd, player_xz, self._closed_blockers, self.trees, crowd.cars)
+            agent.update(dt, crowd, player_xz, self._closed_blockers, self.trees, crowd.cars,
+                         self.signal_at)
             if self._inside(agent):
                 agent.__dict__.update(before)
                 agent.turn_around()
@@ -622,6 +733,9 @@ def _spawn(kind, graph, n, rng, min_gap, avoid, speed, lane_fn, radius, length, 
         if any(math.hypot(agent.x - other.x, agent.z - other.z) < min_gap for other in agents):
             continue
         agents.append(agent)
+    components = graph_components(graph)
+    for agent in agents:
+        agent.components = components
     return agents
 
 
@@ -667,7 +781,10 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
     for ped in peds:
         ped.widths = widths
         ped.half_width = 0.5 * widths.get((ped.node, ped.nxt), DEFAULT_PATH_WIDTH)
-    return TrafficSystem(cars + peds, blockers, trees)
+    signals = place_signals(car_graph, kind_of, int(cfg["signals_max"]), rng) if cfg["signals"] else []
+    system = TrafficSystem(cars + peds, blockers, trees, signals=signals)
+    system.kind_of = kind_of
+    return system
 
 
 def roof_columns(polygon, spacing):
@@ -758,4 +875,25 @@ def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
             outfit = 1 + agent.variant % (len(OUTFITS) - 1)
             objects.append(PedestrianFigure(outfit, body_palette, body_meshes))
     scene.add_entity(TrafficEntity(traffic, objects))
+    _add_signals(scene, traffic, obstacle_edges, landscape.get("road_widths"), palette)
     return traffic
+
+
+def _add_signals(scene, traffic, obstacle_edges, road_widths, palette):
+    from graphics.mesh import Mesh
+    from graphics.texture import Texture
+    from scene.scene import SceneObject, DynamicObject
+    from scene.traffic_signals import POLE_COLOR, STATES, SignalEntity, head_arrays, pole_arrays, signal_poles
+
+    widths = {**ROAD_WIDTH, **{k: float(v) for k, v in (road_widths or {}).items()}}
+    poles = signal_poles(traffic.signals, traffic.kind_of, obstacle_edges, widths)
+    if not poles:
+        return
+    parts, boxes = pole_arrays(poles)
+    obj = SceneObject(Mesh(*merge_meshes(parts)), Texture.solid(POLE_COLOR), specular=0.35,
+                      shininess=48.0, collidable=False)
+    obj.collider_boxes = boxes
+    scene.add(obj)
+    meshes = {state: Mesh(*head_arrays(state)) for state in STATES}
+    heads = [DynamicObject(meshes["red"], palette, specular=0.4, shininess=48.0) for _ in poles]
+    scene.add_entity(SignalEntity(poles, meshes, heads))

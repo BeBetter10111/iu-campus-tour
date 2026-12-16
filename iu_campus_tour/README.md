@@ -6,7 +6,8 @@ Lê Hồ Chí Hải – ITCSIU24025 · International University, VNU-HCM
 A 3D virtual tour of the International University campus, written in Python with modern OpenGL 3.3 on top of pygame-ce. Building footprints and roads come from OpenStreetMap and are extruded into textured 3D buildings at start-up.
 
 Visitors can walk around the campus freely , or follow an automatic guided tour, stops at key buildings and shows information about them. A day/night cycle moves the sun, which casts real-time shadows,
-while cars and pedestrians move along the roads. The weather changes on its own between clear skies,
+while cars and pedestrians travel to destinations along planned routes: cars stop at traffic lights at
+the main intersections, and pedestrians step aside for passing cars. The weather changes on its own between clear skies,
 rain, thunderstorms, fog and snow.
 
 ## Requirements
