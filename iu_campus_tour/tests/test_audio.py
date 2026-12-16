@@ -7,10 +7,12 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
-from core.audio import Audio, ambience_targets
+from core.audio import CAR_HEAR_DISTANCE, Audio, ambience_targets, car_level
 from core.player import PlayerController
 from scene.weather import WEATHERS, Weather
-from sound import synth
+from scene.geometry2d import rings_to_edges
+from scene.surface import nearest_car_distance, surface_at
+from sound import library, synth
 
 
 def test_every_synthesized_sound_is_audible_int16():
@@ -47,7 +49,7 @@ def test_ambience_follows_weather_and_time_of_day():
     assert clear_night["birds"] == 0.0 and clear_night["crickets"] == 1.0
 
     storm = ambience_targets(SimpleNamespace(current=WEATHERS["storm"]), _light(1.0))
-    assert storm["rain"] == 1.0 and storm["birds"] == 0.0 and storm["wind"] > 0.0
+    assert storm["storm"] == 1.0 and storm["birds"] == 0.0 and storm["wind"] > 0.0
 
 
 def _recording_audio():
@@ -99,3 +101,82 @@ def test_jump_reports_start_and_landing():
         player.update(None, None, 0.02)
         landed = landed or player.just_landed
     assert landed and player.grounded
+
+
+def _bursts(rate, times, seconds=2.0):
+    x = np.zeros(int(seconds * rate))
+    for t in times:
+        start = int(t * rate)
+        x[start:start + int(0.1 * rate)] = 20000 * np.sin(np.arange(int(0.1 * rate)) * 0.3)
+    return x.astype(np.int16)
+
+
+def test_split_steps_cuts_one_slice_per_step():
+    rate = 8000
+    steps = library.split_steps(_bursts(rate, (0.2, 0.8, 1.4)), rate)
+    assert len(steps) == 3
+    assert all(s.dtype == np.int16 and len(s) <= library.MAX_STEP_SECONDS * rate for s in steps)
+    assert library.split_steps(np.zeros(rate, np.int16), rate) == []
+
+
+def test_loop_slice_has_the_requested_length():
+    rate = 1000
+    out = library.loop_slice(np.arange(5000, dtype=np.int16), rate, 1.0, 3.0, fade=0.2)
+    assert len(out) == 2000 and out.dtype == np.int16
+
+
+def test_missing_files_fall_back_to_synth(tmp_path):
+    sounds = library.load_sounds(lambda path: None, lambda samples, rate: samples, 44100, sound_dir=tmp_path)
+    assert {"rain", "storm", "wind", "birds", "crickets", "thunder"} <= set(sounds)
+    assert "car" not in sounds
+    assert library.step_names(sounds)["grass"] == [f"step{v}" for v in range(synth.FOOTSTEP_VARIANTS)]
+
+
+def test_surfaces_without_recordings_borrow_road_steps():
+    names = library.step_names({"step_road0": 1, "step_road1": 1, "step_snow0": 1})
+    assert names == {"road": ["step_road0", "step_road1"], "snow": ["step_snow0"],
+                     "grass": ["step_road0", "step_road1"]}
+
+
+def test_footsteps_use_the_surface_under_the_player():
+    audio = _recording_audio()
+    audio.step_names = {"road": ["step_road0"], "grass": ["step_grass0", "step_grass1"], "snow": ["step_snow0"]}
+    for _ in range(int(config.STEP_LENGTH_WALK * 3 / 0.05) + 1):
+        audio.footsteps(0.05, False, True, lambda: "grass")
+    assert audio.played == ["step_grass0", "step_grass1", "step_grass0"] or \
+        audio.played == ["step_grass1", "step_grass0", "step_grass1"]
+
+
+def test_storm_recording_replaces_plain_rain():
+    storm = ambience_targets(SimpleNamespace(current=WEATHERS["storm"]), _light(1.0))
+    rain = ambience_targets(SimpleNamespace(current=WEATHERS["rain"]), _light(1.0))
+    assert storm["storm"] == 1.0 and storm["rain"] == 0.0
+    assert rain["rain"] == WEATHERS["rain"].rain and rain["storm"] == 0.0
+
+
+def test_car_level_fades_with_distance():
+    assert car_level(0.0) == 1.0
+    assert car_level(CAR_HEAR_DISTANCE + 1.0) == 0.0
+    assert 0.0 < car_level(CAR_HEAR_DISTANCE / 2) < 1.0
+    assert car_level(None) == 0.0
+
+
+def test_surface_at_tells_road_from_grass():
+    roads = np.array([[0.0, 0.0, 10.0, 0.0, 2.0]])
+    square = rings_to_edges([[(20.0, 20.0), (30.0, 20.0), (30.0, 30.0), (20.0, 30.0)]])
+    areas = (roads, [square])
+    assert surface_at(areas, 5.0, 1.5) == "road"
+    assert surface_at(areas, 5.0, 10.0) == "grass"
+    assert surface_at(areas, 25.0, 25.0) == "road"
+    assert surface_at(None, 5.0, 10.0) == "road"
+
+
+def _car(x, z, speed=5.0, kind="car", hidden=False):
+    return SimpleNamespace(x=x, z=z, speed=speed, kind=kind, hidden=hidden)
+
+
+def test_nearest_car_ignores_parked_hidden_and_people():
+    traffic = SimpleNamespace(agents=[_car(3, 4), _car(1, 0, speed=0.0), _car(0, 1, hidden=True),
+                                      _car(0, 2, kind="ped")])
+    assert nearest_car_distance(traffic, 0.0, 0.0) == 5.0
+    assert nearest_car_distance(None, 0.0, 0.0) is None

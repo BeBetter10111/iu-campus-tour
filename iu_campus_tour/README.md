@@ -76,8 +76,10 @@ python3 -m venv .venv
   towards the main building and shows an information panel (name, floors, what is inside).
 * **Building labels:** while the tour is walking, the building in front of the camera is named on
   screen with a one-line description.
-* **Sound:** every sound is synthesized at start-up (no audio files): rain, wind and thunder
-  that follow the weather, birds by day and crickets at night, footsteps and jumps, and menu / tour-stop cues.
+* **Sound:** recordings in `assets/sounds/` for rain, thunderstorms, birds, passing cars and
+  footsteps (road, grass, or snow while it snows); wind, crickets, thunder claps after each flash, jumps
+  and menu / tour-stop cues are synthesized at start-up, as is any recording that is missing.
+  `tools/prepare_sounds.py` cuts long recordings into 60 s loops (full files go to `assets/sounds/originals/`, not in git).
 * **Compass and minimap:** the current heading is shown in the top-right corner, and a minimap in the
   top-left corner during free exploration.
 

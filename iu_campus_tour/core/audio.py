@@ -2,9 +2,11 @@ import numpy as np
 import pygame
 
 import config
-from sound import synth
+from sound import library
 
-LOOPS = ("rain", "wind", "birds", "crickets")
+LOOPS = ("rain", "storm", "wind", "birds", "crickets", "car")
+MIXER_RATE = 44100
+MIXER_CHANNELS = 2
 ONE_SHOT_CHANNELS = 12
 MIXER_BUFFER = 512
 # How fast loop volumes follow their targets (1/s), so weather and dusk fade in smoothly.
@@ -14,6 +16,8 @@ THUNDER_DELAY = (0.3, 2.5)
 THICK_FOG_DENSITY = 0.035
 WIND_GAIN = 0.7
 UI_SOUNDS = {"click", "blip", "chime"}
+# Engine noise fades out with distance to the nearest moving car (metres).
+CAR_HEAR_DISTANCE = 40.0
 
 
 def ambience_targets(weather, light):
@@ -21,11 +25,19 @@ def ambience_targets(weather, light):
     day = float(np.clip(light.daylight, 0.0, 1.0))
     quiet = 1.0 - p.rain
     return {
-        "rain": p.rain,
+        # The storm recording carries its own rain, so plain rain fades out as the storm builds.
+        "rain": p.rain * (1.0 - p.storm),
+        "storm": p.storm,
         "wind": min(1.0, max(p.snow, p.fog_density / THICK_FOG_DENSITY, p.storm)) * WIND_GAIN,
         "birds": day * (1.0 - p.cloud) * quiet,
         "crickets": (1.0 - day) * quiet,
     }
+
+
+def car_level(distance):
+    if distance is None:
+        return 0.0
+    return float(np.clip(1.0 - distance / CAR_HEAR_DISTANCE, 0.0, 1.0)) ** 2
 
 
 class Audio:
@@ -40,22 +52,22 @@ class Audio:
         self._strikes_seen = None
         self._thunder_queue = []
         self._stride = 0.0
-        self._step = 0
+        self._last_step = None
         if self.enabled:
             self.enabled = self._open()
+        self.step_names = library.step_names(self.sounds)
 
     def _open(self):
         try:
             pygame.mixer.quit()  # pygame.init() may have opened it in another format
-            pygame.mixer.init(synth.SAMPLE_RATE, -16, 1, MIXER_BUFFER, allowedchanges=0)
-            channels = pygame.mixer.get_init()[2]
+            pygame.mixer.init(MIXER_RATE, -16, MIXER_CHANNELS, MIXER_BUFFER, allowedchanges=0)
+            self._rate, _, self._channels = pygame.mixer.get_init()
             pygame.mixer.set_num_channels(len(LOOPS) + ONE_SHOT_CHANNELS)
             pygame.mixer.set_reserved(len(LOOPS))
-            for name, samples in synth.build_all().items():
-                if channels > 1:
-                    samples = np.repeat(samples[:, None], channels, axis=1)
-                self.sounds[name] = pygame.sndarray.make_sound(np.ascontiguousarray(samples))
+            self.sounds = library.load_sounds(self._read_file, self._make_sound, self._rate)
             for i, name in enumerate(LOOPS):
+                if name not in self.sounds:
+                    continue
                 channel = pygame.mixer.Channel(i)
                 channel.set_volume(0.0)
                 channel.play(self.sounds[name], loops=-1)
@@ -64,6 +76,22 @@ class Audio:
             print(f"Audio disabled: {error}")
             return False
         return True
+
+    # Any format pygame can open, as mono int16 at the mixer rate.
+    def _read_file(self, path):
+        samples = pygame.sndarray.array(pygame.mixer.Sound(str(path)))
+        if samples.ndim > 1:
+            samples = samples.astype(np.int32).mean(axis=1)
+        return samples.astype(np.int16)
+
+    def _make_sound(self, samples, rate):
+        if rate != self._rate:
+            n = int(len(samples) * self._rate / rate)
+            samples = np.interp(np.arange(n) * rate / self._rate, np.arange(len(samples)), samples)
+            samples = samples.astype(np.int16)
+        if self._channels > 1:
+            samples = np.repeat(samples[:, None], self._channels, axis=1)
+        return pygame.sndarray.make_sound(np.ascontiguousarray(samples))
 
     @property
     def master(self):
@@ -90,11 +118,14 @@ class Audio:
         if channel is not None:
             channel.set_volume(min(1.0, volume * group * self.master))
 
-    def update(self, dt, weather, light):
+    # car_distance: metres to the nearest moving car, or None when there is none.
+    def update(self, dt, weather, light, car_distance=None):
         if not self.enabled:
             return
         ease = min(1.0, VOLUME_EASE * dt)
-        for name, target in ambience_targets(weather, light).items():
+        targets = ambience_targets(weather, light)
+        targets["car"] = car_level(car_distance)
+        for name, target in targets.items():
             self.levels[name] += (target - self.levels[name]) * ease
         self._apply_levels()
         self._update_thunder(dt, weather)
@@ -117,8 +148,9 @@ class Audio:
                 self.play("thunder", item[1])
         self._thunder_queue = [item for item in self._thunder_queue if item[0] > 0.0]
 
-    # moved: horizontal metres covered this frame.
-    def footsteps(self, moved, running, grounded):
+    # moved: horizontal metres covered this frame; surface_fn() -> "road", "grass" or "snow",
+    # asked only when a step sounds.
+    def footsteps(self, moved, running, grounded, surface_fn=None):
         if not grounded or moved <= 1e-4:
             self._stride = 0.0
             return
@@ -126,6 +158,11 @@ class Audio:
         self._stride += moved
         while self._stride >= stride:
             self._stride -= stride
-            # Never the same variant twice in a row.
-            self._step = (self._step + int(self.rng.integers(1, synth.FOOTSTEP_VARIANTS))) % synth.FOOTSTEP_VARIANTS
-            self.play(f"step{self._step}")
+            surface = surface_fn() if surface_fn else "road"
+            self.play(self._pick_step(self.step_names.get(surface) or self.step_names["road"]))
+
+    # Never the same recording twice in a row.
+    def _pick_step(self, names):
+        choices = [n for n in names if n != self._last_step] or names
+        self._last_step = choices[int(self.rng.integers(len(choices)))]
+        return self._last_step

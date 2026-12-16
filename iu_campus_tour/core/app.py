@@ -20,9 +20,12 @@ from scene.minimap import campus_minimap
 from scene.light import DirectionalLight
 from scene.places import load_places
 from scene.skybox import Skybox
+from scene.surface import nearest_car_distance, surface_at
 from scene.weather import Weather
 
 TOUR_SPEED_STEP = 0.5
+# Footsteps crunch in snow once it is falling at least this hard.
+SNOW_STEPS = 0.5
 
 
 class App:
@@ -251,7 +254,7 @@ class App:
             x0, z0 = float(self.camera.position[0]), float(self.camera.position[2])
             self.player.update(keys, mouse_delta, dt)
             moved = math.hypot(float(self.camera.position[0]) - x0, float(self.camera.position[2]) - z0)
-            self.audio.footsteps(moved, keys[pygame.K_LSHIFT], self.player.grounded)
+            self.audio.footsteps(moved, keys[pygame.K_LSHIFT], self.player.grounded, self._step_surface)
             if self.player.just_landed:
                 self._sfx("land")
             if self._third_person_view:
@@ -276,8 +279,15 @@ class App:
                              campus_closing=campus_open and closes_soon, day_phase=light.phase)
         light.advance(dt)
         self.weather.update(dt)
-        self.audio.update(dt, self.weather, self.light)
+        car = nearest_car_distance(getattr(scene, "traffic", None), *player_xz)
+        self.audio.update(dt, self.weather, self.light, car)
         self.renderer.invalidate_shadows(scene.has_motion())
+
+    def _step_surface(self):
+        if self.weather.current.snow >= SNOW_STEPS:
+            return "snow"
+        x, z = float(self.camera.position[0]), float(self.camera.position[2])
+        return surface_at(getattr(self.scene, "walk_areas", None), x, z)
 
     def _info_lines(self):
         x, y, z = (float(v) for v in self.camera.position)

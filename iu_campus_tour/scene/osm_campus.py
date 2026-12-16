@@ -599,6 +599,12 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
                         (spawn_x, spawn_z))
 
 
+    if len(all_pts):
+        lo, hi = all_pts.min(axis=0) - ROAD_MARGIN, all_pts.max(axis=0) + ROAD_MARGIN
+        # Used to choose footstep sounds: on roads and paving, or on grass.
+        scene.walk_areas = (road_segments(data.get("roads", []), styles, (lo[0], lo[1], hi[0], hi[1])),
+                            parking_edges + paved_edges)
+
     from scene.traffic import populate_traffic
-    populate_traffic(scene, data, landscape, acc.obstacle_edges, spawn_xz=(spawn_x, spawn_z))
+    scene.traffic = populate_traffic(scene, data, landscape, acc.obstacle_edges, spawn_xz=(spawn_x, spawn_z))
     return scene
