@@ -70,3 +70,14 @@ def test_casters_toward_the_sun_are_kept_and_ones_behind_are_culled():
     away = center - SUN * 400.0
     assert m3d.boxes_in_frustum(planes, toward_sun[None], half)[0]
     assert not m3d.boxes_in_frustum(planes, away[None], half)[0]
+
+
+def test_changing_fov_recomputes_the_slice_spheres(monkeypatch):
+    cascades = ShadowCascades.__new__(ShadowCascades)
+    cascades.splits = split_distances(config.NEAR_PLANE, 250.0, 4, 0.75)
+    cascades._spheres = {}
+    monkeypatch.setattr(config, "FOV", 60.0)
+    narrow = cascades._spheres_for(ASPECT)
+    monkeypatch.setattr(config, "FOV", 90.0)
+    wide = cascades._spheres_for(ASPECT)
+    assert wide[-1][1] > narrow[-1][1]

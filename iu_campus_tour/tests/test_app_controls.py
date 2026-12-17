@@ -65,3 +65,44 @@ def test_q_in_menu_always_quits():
     app = _menu_app(Mode.FREE)
     app._on_key_down(pygame.K_q)
     assert not app.running
+
+
+def _settings_app():
+    app = _menu_app(Mode.FREE)
+    app.settings_index = 0
+    app.settings = [SimpleNamespace(id=name, values=[], step=None) for name in ("a", "b", "back")]
+    for setting in app.settings:
+        setting.step = setting.values.append
+    return app
+
+
+def test_3_in_menu_opens_settings():
+    app = _settings_app()
+    app._on_key_down(pygame.K_3)
+    assert app.menu_page == "settings" and app.calls == []
+
+
+def test_escape_in_settings_returns_to_the_main_menu():
+    app = _settings_app()
+    app.menu_page = "settings"
+    app._on_key_down(pygame.K_ESCAPE)
+    assert app.menu_page == "main" and app.running and app.calls == []
+
+
+def test_settings_keys_move_the_selection_and_change_values():
+    app = _settings_app()
+    app.menu_page = "settings"
+    app._on_key_down(pygame.K_UP)
+    assert app.settings_index == 2
+    app._on_key_down(pygame.K_DOWN)
+    app._on_key_down(pygame.K_DOWN)
+    app._on_key_down(pygame.K_RIGHT)
+    app._on_key_down(pygame.K_LEFT)
+    assert app.settings[1].values == [1, -1]
+
+
+def test_choosing_back_closes_settings():
+    app = _settings_app()
+    app.menu_page, app.settings_index = "settings", 2
+    app._on_key_down(pygame.K_RETURN)
+    assert app.menu_page == "main" and app.settings[2].values == []

@@ -9,6 +9,7 @@ from core.hud_renderer import HudRenderer
 from core.modes import Mode
 from core.player import DEFAULT_SPAWN_POS, DEFAULT_SPAWN_YAW, PlayerController
 from core.renderer import Renderer
+from core.settings import build_settings
 from core.timer import Timer
 from core.tour_session import TourSession
 from core.window import Window
@@ -30,6 +31,7 @@ SNOW_STEPS = 0.5
 
 class App:
     audio = None
+    menu_page = "main"
 
     def __init__(self):
         self.window = Window()
@@ -45,6 +47,9 @@ class App:
         minimap_info = getattr(self.scene, "minimap_info", None)
         self.hud = HudRenderer(campus_minimap(*minimap_info) if minimap_info else None)
 
+        self.settings = build_settings(self)
+        self.settings_index = 0
+        self.menu_page = "main"
         self.mode = Mode.MENU
         self.mouse_captured = False
         self._last_active_mode = None
@@ -74,6 +79,7 @@ class App:
         old_mode, self.mode = self.mode, new_mode
 
         if new_mode == Mode.MENU:
+            self.menu_page = "main"
             if old_mode != Mode.MENU:
                 self._last_active_mode = old_mode
             self._set_mouse_capture(False)
@@ -135,13 +141,20 @@ class App:
                 self.audio.resume()
             elif event.type == pygame.KEYDOWN:
                 self._on_key_down(event.key)
-            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                self._on_click(event.pos)
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
+                self._on_click(event.pos, event.button)
             elif event.type == pygame.MOUSEWHEEL and self._third_person_view:
                 self.view_camera.zoom(-event.y)
 
-    def _on_click(self, pos):
-        if self.mode == Mode.MENU:
+    def _on_click(self, pos, button=1):
+        if self.mode == Mode.MENU and self.menu_page == "settings":
+            index = self.hud.settings_menu.hit_index(*pos)
+            if index is not None:
+                self.settings_index = index
+                self._change_setting(1 if button == 1 else -1)
+        elif button != 1:
+            return
+        elif self.mode == Mode.MENU:
             item_id = self.hud.menu.hit(*pos)
             if item_id is not None:
                 self._activate(item_id)
@@ -154,6 +167,8 @@ class App:
             self.set_mode(Mode.FREE)
         elif item_id == "tour":
             self.set_mode(Mode.TOUR)
+        elif item_id == "settings":
+            self.menu_page, self.settings_index = "settings", 0
         elif item_id == "quit":
             self.running = False
 
@@ -171,10 +186,15 @@ class App:
         self._common_key(key)
 
     def _menu_key(self, key):
+        if self.menu_page == "settings":
+            self._settings_key(key)
+            return
         if key in (pygame.K_1, pygame.K_KP1):
             self._activate("free")
         elif key in (pygame.K_2, pygame.K_KP2):
             self._activate("tour")
+        elif key in (pygame.K_3, pygame.K_KP3):
+            self._activate("settings")
         elif key in (pygame.K_ESCAPE, pygame.K_m):
             if self._last_active_mode in (Mode.FREE, Mode.TOUR):
                 self.set_mode(self._last_active_mode)
@@ -182,6 +202,31 @@ class App:
                 self._activate("quit")
         elif key == pygame.K_q:
             self._activate("quit")
+
+    def _settings_key(self, key):
+        if key in (pygame.K_ESCAPE, pygame.K_m):
+            self._close_settings()
+        elif key in (pygame.K_UP, pygame.K_w):
+            self.settings_index = (self.settings_index - 1) % len(self.settings)
+        elif key in (pygame.K_DOWN, pygame.K_s):
+            self.settings_index = (self.settings_index + 1) % len(self.settings)
+        elif key in (pygame.K_LEFT, pygame.K_a):
+            self._change_setting(-1)
+        elif key in (pygame.K_RIGHT, pygame.K_d, pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE):
+            self._change_setting(1)
+
+    def _change_setting(self, direction):
+        setting = self.settings[self.settings_index]
+        if setting.id == "back":
+            self._close_settings()
+            return
+        setting.step(direction)
+        # After the change, so a new volume is heard at its new level.
+        self._sfx("click")
+
+    def _close_settings(self):
+        self.menu_page = "main"
+        self._sfx("click")
 
     def _tour_key(self, key):
         tour = self.tour
@@ -316,4 +361,9 @@ class App:
         self.renderer.render_world(self.scene, self.skybox, view, self.light, self.weather)
         self.hud.draw(self.window.width, self.window.height, self.mode, self.camera,
                       last_mode=self._last_active_mode, mouse_captured=self.mouse_captured,
-                      tour=self.tour, markers=self.scene.map_markers())
+                      tour=self.tour, markers=self.scene.map_markers(), settings=self._settings_rows())
+
+    def _settings_rows(self):
+        if self.mode != Mode.MENU or self.menu_page != "settings":
+            return None
+        return [setting.text for setting in self.settings], self.settings_index

@@ -74,11 +74,13 @@ class ShadowCascades:
         self.splits = split_distances(config.NEAR_PLANE, self.max_distance, self.count, config.SHADOW_SPLIT_BLEND)
         self._spheres = {}
 
+    # Keyed by FOV too, since the Settings screen can change it while running.
     def _spheres_for(self, aspect):
-        if aspect not in self._spheres:
+        key = (config.FOV, aspect)
+        if key not in self._spheres:
             starts = [config.NEAR_PLANE, *self.splits[:-1]]
-            self._spheres[aspect] = [slice_sphere(config.FOV, aspect, d0, d1) for d0, d1 in zip(starts, self.splits)]
-        return self._spheres[aspect]
+            self._spheres[key] = [slice_sphere(config.FOV, aspect, d0, d1) for d0, d1 in zip(starts, self.splits)]
+        return self._spheres[key]
 
     def compute(self, view, aspect, light_dir):
         camera_to_world = np.linalg.inv(view)

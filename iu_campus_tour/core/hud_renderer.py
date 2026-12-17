@@ -21,6 +21,11 @@ PANEL_WRAP_WIDTH = 60
 TITLE_COLOR = (255, 230, 140)
 FOOTER_COLOR = (180, 220, 255)
 
+SETTINGS_BUTTON_SIZE = (560, 40)
+SETTINGS_FONT_SIZE = 20
+SETTINGS_GAP = 6
+SETTINGS_FOOTER = "Up/Down: select    Left/Right or click: change    Right-click: back    ESC: back"
+
 TEXT_SLOTS = ("help", "hint", "released", "compass", "tour", "info", "stop_panel", "place_label")
 
 
@@ -29,6 +34,9 @@ class HudRenderer:
     def __init__(self, minimap=None):
         self.overlay = Overlay()
         self.menu = MenuUI(self.overlay)
+        self.settings_menu = MenuUI(self.overlay, title="SETTINGS", button_size=SETTINGS_BUTTON_SIZE,
+                                    font_size=SETTINGS_FONT_SIZE, gap=SETTINGS_GAP)
+        self.settings_menu.footer = SETTINGS_FOOTER
         self.toast = Toast(self.overlay)
         self.minimap = minimap
         self._texts = {slot: CachedText(self.overlay) for slot in TEXT_SLOTS}
@@ -63,11 +71,15 @@ class HudRenderer:
                 self._info_acc = 0.0
                 self._info_lines = info_source()
 
-    def draw(self, w, h, mode, camera, *, last_mode, mouse_captured, tour, markers=()):
+    # settings: (row texts, selected index) while the settings page is open, else None.
+    def draw(self, w, h, mode, camera, *, last_mode, mouse_captured, tour, markers=(), settings=None):
         if w <= 0 or h <= 0:
             return
         if mode == Mode.MENU:
-            self._draw_menu(w, h, last_mode)
+            if settings is not None:
+                self._draw_settings(w, h, *settings)
+            else:
+                self._draw_menu(w, h, last_mode)
             return
 
         heading, _ = compass_text(camera.front)
@@ -90,11 +102,18 @@ class HudRenderer:
         self.menu.set_items([
             ("free", "[1]  Resume exploration" if last_mode == Mode.FREE else "[1]  Free exploration"),
             ("tour", "[2]  Resume tour" if last_mode == Mode.TOUR else "[2]  Automatic tour"),
+            ("settings", "[3]  Settings"),
             ("quit", "[Q]  Quit" if can_resume else "[ESC]  Quit"),
         ])
         self.menu.footer = ("Click a button or press its key    ESC: back" if can_resume
                             else "Click a button or press its key")
         self.menu.draw(w, h)
+
+    def _draw_settings(self, w, h, rows, selected):
+        menu = self.settings_menu
+        menu.set_items(enumerate(rows))
+        menu.selected = selected
+        menu.draw(w, h)
 
     def _draw_free_hud(self, w, h, mouse_captured):
         overlay, texts = self.overlay, self._texts
