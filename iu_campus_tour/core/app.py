@@ -332,12 +332,18 @@ class App:
         self.weather.update(dt)
         car = nearest_car_distance(getattr(scene, "traffic", None), *player_xz)
         self.audio.update(dt, self.weather, self.light, car)
+        traffic = getattr(scene, "traffic", None)
+        if traffic is not None:
+            right = (float(self.camera.right[0]), float(self.camera.right[2]))
+            self.audio.ped_footsteps(dt, traffic.agents, player_xz, right, self._surface_at)
         self.renderer.invalidate_shadows(scene.has_motion())
 
     def _step_surface(self):
+        return self._surface_at(float(self.camera.position[0]), float(self.camera.position[2]))
+
+    def _surface_at(self, x, z):
         if self.weather.snow_cover >= SNOW_STEPS:
             return "snow"
-        x, z = float(self.camera.position[0]), float(self.camera.position[2])
         return surface_at(getattr(self.scene, "walk_areas", None), x, z)
 
     def _info_lines(self):

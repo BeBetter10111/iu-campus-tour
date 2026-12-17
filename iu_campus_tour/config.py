@@ -151,6 +151,12 @@ UI_VOLUME = 0.5
 # Metres per footstep: at WALK_SPEED / RUN_SPEED this gives about 3 and 4.5 steps a second.
 STEP_LENGTH_WALK = 2.0
 STEP_LENGTH_RUN = 3.2
+# Pedestrian footsteps: heard within PED_HEAR_DISTANCE m, only the PED_STEP_MAX nearest walkers.
+PED_HEAR_DISTANCE = 15.0
+PED_STEP_MAX = 6
+PED_STEP_VOLUME = 0.6
+# Metres per pedestrian step (about 2 steps a second at their walking speed).
+PED_STEP_LENGTH = 0.7
 
 SHOW_CROSSHAIR = False
 TOAST_SECONDS = 1.8

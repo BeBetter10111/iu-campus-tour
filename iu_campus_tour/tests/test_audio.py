@@ -7,7 +7,7 @@ import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
-from core.audio import CAR_HEAR_DISTANCE, Audio, ambience_targets, car_level
+from core.audio import CAR_HEAR_DISTANCE, Audio, ambience_targets, car_level, ped_level
 from core.player import PlayerController
 from scene.weather import WEATHERS, Weather
 from scene.geometry2d import rings_to_edges
@@ -180,3 +180,63 @@ def test_nearest_car_ignores_parked_hidden_and_people():
                                       _car(0, 2, kind="ped")])
     assert nearest_car_distance(traffic, 0.0, 0.0) == 5.0
     assert nearest_car_distance(None, 0.0, 0.0) is None
+
+
+def _ped_audio():
+    audio = Audio(enabled=False, rng=np.random.default_rng(0))
+    audio.played = []
+    audio.play = lambda name, volume=1.0, pan=0.0: audio.played.append((name, volume, pan))
+    return audio
+
+
+def _ped(x, z, speed=1.4, kind="ped", hidden=False):
+    return SimpleNamespace(kind=kind, x=x, z=z, speed=speed, hidden=hidden)
+
+
+# Listener at the origin facing -z, so its right is +x.
+def _listen(audio, agents, seconds, surface_fn=None, dt=0.05):
+    for _ in range(int(round(seconds / dt))):
+        audio.ped_footsteps(dt, agents, (0.0, 0.0), (1.0, 0.0), surface_fn)
+
+
+def test_nearby_pedestrian_steps_follow_their_stride():
+    audio = _ped_audio()
+    _listen(audio, [_ped(0.0, -3.0)], 10.0)
+    expected = 1.4 * 10.0 / config.PED_STEP_LENGTH
+    assert abs(len(audio.played) - expected) <= 1
+    assert all(name.startswith("step") and volume > 0 for name, volume, _ in audio.played)
+
+
+def test_far_hidden_standing_and_cars_make_no_steps():
+    audio = _ped_audio()
+    agents = [_ped(config.PED_HEAR_DISTANCE + 1.0, 0.0), _ped(2.0, 0.0, hidden=True),
+              _ped(0.0, 2.0, speed=0.0), _ped(-2.0, 0.0, kind="car", speed=6.0)]
+    _listen(audio, agents, 5.0)
+    assert audio.played == []
+
+
+def test_only_the_nearest_walkers_are_heard():
+    audio = _ped_audio()
+    near = [_ped(1.0 + i * 0.1, 0.0) for i in range(config.PED_STEP_MAX)]
+    far = [_ped(10.0 + i, 0.0) for i in range(4)]
+    _listen(audio, near + far, 5.0)
+    loudest_far = config.PED_STEP_VOLUME * ped_level(10.0)
+    assert audio.played and all(volume > loudest_far for _, volume, _ in audio.played)
+
+
+def test_nearer_walkers_are_louder_and_panned_toward_their_side():
+    audio = _ped_audio()
+    _listen(audio, [_ped(3.0, 0.0)], 2.0)
+    near_right = audio.played[0]
+    audio = _ped_audio()
+    _listen(audio, [_ped(-10.0, 0.0)], 2.0)
+    far_left = audio.played[0]
+    assert near_right[1] > far_left[1]
+    assert near_right[2] > 0.9 and far_left[2] < -0.9
+
+
+def test_pedestrian_steps_use_the_surface_under_them():
+    audio = _ped_audio()
+    audio.step_names = {"road": ["step_road0"], "grass": ["step_grass0", "step_grass1"], "snow": ["step_snow0"]}
+    _listen(audio, [_ped(0.0, -3.0)], 3.0, surface_fn=lambda x, z: "grass")
+    assert audio.played and all(name.startswith("step_grass") for name, _, _ in audio.played)
