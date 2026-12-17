@@ -40,6 +40,13 @@ EXIT_SPEEDUP = 2.0
 ROUTE_MIN_DIST = {"car": 80.0, "ped": 40.0}
 DESTINATION_TRIES = 8
 
+# Morning: agents hidden overnight come back one per ARRIVAL_INTERVAL seconds at a gate at least
+# ARRIVAL_MIN_PLAYER_DIST from the player, with nobody within ARRIVAL_GAP of it.
+ARRIVAL_INTERVAL = 0.6
+ARRIVAL_MIN_PLAYER_DIST = 40.0
+ARRIVAL_GAP = {"car": 14.0, "ped": 2.5}
+ARRIVAL_SEED = 31
+
 DEFAULTS = {"enabled": True, "cars": 30, "pedestrians": 100, "parked_cars": 30,
             "car_speed": 6.0, "ped_speed": 1.3, "seed": 2000,
             "signals": True, "signals_max": SIGNAL_MAX}
@@ -126,6 +133,10 @@ def _grid_cell(v):
 def _near(blockers, x, z, margin=0.0):
     near = getattr(blockers, "near", None)
     return blockers if near is None else near(x, z, margin)
+
+
+def _hits(blockers, x, z):
+    return any(point_in_edges(x, z, edges) for edges in _near(blockers, x, z))
 
 
 # Agent indices bucketed by grid cell; query returns a sorted superset of those within a square.
@@ -289,6 +300,10 @@ class Agent:
         self.destination = None
         self.components = None
         self.at_light = False
+        # Drive on the centre line for the rest of this edge: the lane offset ran into a building.
+        self.lane_cut = False
+        # While set, (graph, components) that route planning keeps to, e.g. off campus at night.
+        self.region = None
         self._edge_len = 1.0
         self._set_edge(node, nxt)
         self.x, self.z = self._target()
@@ -300,6 +315,7 @@ class Agent:
         self._edge_len = max(math.hypot(dx, dz), 1e-6)
         self._dir = (dx / self._edge_len, dz / self._edge_len)
         self._heading = math.atan2(dz, dx)
+        self.lane_cut = False
         if self.widths is not None:
             self.half_width = 0.5 * self.widths.get((a, b), DEFAULT_PATH_WIDTH)
 
@@ -308,7 +324,7 @@ class Agent:
         return (self.node[0] + dx * self.s - dz * off, self.node[1] + dz * self.s + dx * off)
 
     def _target(self):
-        return self._lateral_point(self.lane + self.dodge)
+        return self._lateral_point((0.0 if self.lane_cut else self.lane) + self.dodge)
 
     def circles(self):
         if self.length <= 2 * self.radius + 0.1:
@@ -335,6 +351,8 @@ class Agent:
 
     def _wander(self, here, came_from):
         options = [n for n in self.graph[here] if n != came_from]
+        if self.region is not None:
+            options = [n for n in options if n in self.region[0]]
         if not options:
             return came_from
         hx, hz = self._dir
@@ -346,28 +364,43 @@ class Agent:
         weights = np.array(weights) / sum(weights)
         return options[int(self.rng.choice(len(options), p=weights))]
 
-    def _pick_destination(self):
+    def _planning(self):
+        if self.region is not None:
+            return self.region
         if self.components is None:
             self.components = graph_components(self.graph)
-        comp_of, members = self.components
+        return self.graph, self.components
+
+    def _pick_destination(self):
+        graph, (comp_of, members) = self._planning()
         cid = comp_of.get(self.nxt)
         if cid is None or len(members[cid]) < 2:
             return
-        nodes, here = members[cid], self.nxt
+        nodes, here, came_from = members[cid], self.nxt, self.node
+        can_go_on = any(n != came_from for n in graph[here])
         min_dist = ROUTE_MIN_DIST.get(self.kind, 40.0)
-        dest = None
+        fallback = None
         for _ in range(DESTINATION_TRIES):
             dest = nodes[int(self.rng.integers(len(nodes)))]
-            if dest != here and math.hypot(dest[0] - here[0], dest[1] - here[1]) >= min_dist:
-                break
-        if dest == here:
+            if dest == here:
+                continue
+            if math.hypot(dest[0] - here[0], dest[1] - here[1]) < min_dist:
+                fallback = fallback or dest
+                continue
+            path = shortest_path(graph, here, dest)
+            # A route that starts back down the road just driven is a U-turn; avoid it unless at a dead end.
+            if can_go_on and len(path) > 1 and path[1] == came_from:
+                fallback = fallback or dest
+                continue
+            self.destination, self.route = dest, deque(path[1:])
             return
-        self.plan_route(dest)
+        if fallback is not None:
+            self.plan_route(fallback)
 
     # Route from nxt to dest along the shortest path; it starts after nxt is reached.
     def plan_route(self, dest):
         self.destination = dest
-        self.route = deque(shortest_path(self.graph, self.nxt, dest)[1:])
+        self.route = deque(shortest_path(self._planning()[0], self.nxt, dest)[1:])
 
     def _signal_ahead(self, signals):
         dist = self._edge_len - self.s
@@ -570,12 +603,16 @@ class Agent:
             self._set_edge(a, b)
 
         tx, tz = self._target()
-        if any(point_in_edges(tx, tz, edges) for edges in _near(blockers, tx, tz)):
-            if self.dodge != 0.0:
-                self.dodge = self.dodge_target = 0.0
-            else:
-                self.turn_around()
+        if _hits(blockers, tx, tz):
+            # Step back from the dodge, then the lane, to the centre line; reverse only if even that is blocked.
+            self.dodge = self.dodge_target = 0.0
             tx, tz = self._target()
+            if _hits(blockers, tx, tz):
+                self.lane_cut = True
+                tx, tz = self._target()
+                if _hits(blockers, tx, tz):
+                    self.turn_around()
+                    tx, tz = self._target()
         self._settle(dt, tx, tz)
 
     def _settle(self, dt, tx=None, tz=None):
@@ -648,6 +685,11 @@ class TrafficSystem:
         self.closing = False
         self._closed_blockers = None
         self._exit_cache = {}
+        self._outside_cache = {}
+        # Agents hidden overnight, waiting to come back in through a gate.
+        self.arrivals = deque()
+        self._arrival_wait = 0.0
+        self.rng = np.random.default_rng(ARRIVAL_SEED)
 
     def _has_campus(self):
         return self.campus_edges is not None and len(self.campus_edges) > 0
@@ -661,6 +703,27 @@ class TrafficSystem:
             self._exit_cache[key] = exit_distances(graph, self.campus_edges)
         return self._exit_cache[key]
 
+    # (off-campus subgraph, its components, [(gate node, campus node it leads to)], off-campus node set).
+    def _outside(self, graph):
+        key = id(graph)
+        if key not in self._outside_cache:
+            outside = {n for n, d in self._exit_distances(graph).items() if d == 0.0}
+            # Roads with both ends off campus can still clip a corner of it; night routes skip those too.
+            sub = {n: {m: length for m, length in graph[n].items()
+                       if m in outside and _segment_clear(n, m, [self.campus_edges])} for n in outside}
+            gates = [(n, m) for n in outside for m in graph[n] if m not in outside]
+            self._outside_cache[key] = (sub, graph_components(sub), gates, outside)
+        return self._outside_cache[key]
+
+    # Off campus while it is closed: plan only off-campus routes and turn back from a gate road.
+    def _keep_outside(self, agent):
+        sub, components, _gates, outside = self._outside(agent.graph)
+        agent.region = (sub, components)
+        if any(n not in outside for n in agent.route):
+            agent.route.clear()
+        if agent.nxt not in outside and agent.node in outside:
+            agent.turn_around()
+
     def set_open(self, is_open, closing=False):
         has_campus = self._has_campus()
         closed = has_campus and not is_open
@@ -670,22 +733,84 @@ class TrafficSystem:
             for agent in self.agents:
                 if closing and self._inside(agent):
                     agent.head_for_exit(self._exit_distances(agent.graph))
+                    continue
+                agent.exit_dist = None
+                if closing:
+                    self._keep_outside(agent)
                 else:
-                    agent.exit_dist = None
+                    agent.region = None
         if closed != self.closed:
             self.closed = closed
+            self.arrivals.clear()
             for agent in self.agents:
                 agent.exit_dist = None
-                agent.hidden = closed and (self._inside(agent) or agent.gate_turns >= 2)
-                if not closed:
-                    agent.gate_turns = 0
+                if closed:
+                    agent.hidden = agent.hidden or self._inside(agent) or agent.gate_turns >= 2
+                    if not agent.hidden:
+                        self._keep_outside(agent)
+                    continue
+                agent.region = None
+                agent.gate_turns = 0
+                if agent.hidden:
+                    self.arrivals.append(agent)
+            if self.arrivals:
+                order = self.rng.permutation(len(self.arrivals))
+                self.arrivals = deque(self.arrivals[i] for i in order)
+                self._arrival_wait = 0.0
+
+    def _gate_is_free(self, agent, gate, player_xz):
+        if player_xz is not None:
+            if math.hypot(gate[0] - player_xz[0], gate[1] - player_xz[1]) < ARRIVAL_MIN_PLAYER_DIST:
+                return False
+        gap = ARRIVAL_GAP.get(agent.kind, 2.5)
+        return not any(math.hypot(o.x - gate[0], o.z - gate[1]) < gap for o in self.agents if not o.hidden)
+
+    # Brings the next overnight agent back at a free gate, heading to somewhere on campus; False if none is free.
+    def _release_arrival(self, player_xz):
+        agent = self.arrivals[0]
+        _sub, _components, gates, outside = self._outside(agent.graph)
+        if not gates:
+            self.arrivals.popleft()
+            agent.hidden = False
+            return True
+        for i in self.rng.permutation(len(gates)):
+            gate, inner = gates[i]
+            if self._gate_is_free(agent, gate, player_xz):
+                break
+        else:
+            self.arrivals.rotate(-1)
+            return False
+        self.arrivals.popleft()
+        agent.route.clear()
+        agent.exit_dist, agent.region, agent.destination = None, None, None
+        agent._set_edge(gate, inner)
+        agent.s = 0.0
+        agent.dodge = agent.dodge_target = 0.0
+        agent.speed = agent.wait = agent.ghost = agent.alert = 0.0
+        agent.gate_turns = 0
+        agent.x, agent.z = agent._target()
+        agent.yaw = agent._heading
+        comp_of, members = agent._planning()[1]
+        campus = [n for n in members[comp_of[inner]] if n not in outside and n != inner]
+        if campus:
+            agent.plan_route(campus[int(self.rng.integers(len(campus)))])
+        agent.hidden = False
+        return True
+
+    def _update_arrivals(self, dt, player_xz):
+        if not self.arrivals or self.closed:
+            return
+        self._arrival_wait -= dt
+        if self._arrival_wait <= 0.0 and self._release_arrival(player_xz):
+            self._arrival_wait = ARRIVAL_INTERVAL
 
     def update(self, dt, player_xz=None):
         dt = min(dt, 0.1)
         for signal in self.signals:
             signal.update(dt)
+        self._update_arrivals(dt, player_xz)
         if not (self.closed or self.closing):
-            crowd = Crowd(self.agents)
+            crowd = Crowd([a for a in self.agents if not a.hidden])
             for i, agent in enumerate(crowd):
                 agent.update(dt, crowd, player_xz, self.blockers, self.trees, crowd.cars, self.signal_at)
                 crowd.moved(i)
@@ -699,11 +824,16 @@ class TrafficSystem:
                 crowd.moved(i)
                 if not self._inside(agent):
                     agent.exit_dist = None
+                    self._keep_outside(agent)
                 continue
+            # On its way out, or on a road that clips a campus corner: let it go on rather than bounce off the line.
+            sub, _components, _gates, outside = self._outside(agent.graph)
+            clips = agent.nxt in outside and agent.nxt not in sub.get(agent.node, {})
             before = dict(agent.__dict__)
-            agent.update(dt, crowd, player_xz, self._closed_blockers, self.trees, crowd.cars,
-                         self.signal_at)
-            if self._inside(agent):
+            agent.update(dt, crowd, player_xz, self.blockers if clips else self._closed_blockers, self.trees,
+                         crowd.cars, self.signal_at)
+            # One already walking out may cut back over the line at a corner; only stop those heading in.
+            if self._inside(agent) and agent.nxt not in outside:
                 agent.__dict__.update(before)
                 agent.turn_around()
                 agent.gate_turns += 1

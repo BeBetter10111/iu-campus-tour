@@ -154,7 +154,7 @@ STEP_LENGTH_RUN = 3.2
 # Pedestrian footsteps: heard within PED_HEAR_DISTANCE m, only the PED_STEP_MAX nearest walkers.
 PED_HEAR_DISTANCE = 15.0
 PED_STEP_MAX = 6
-PED_STEP_VOLUME = 0.6
+PED_STEP_VOLUME = 0.9
 # Metres per pedestrian step (about 2 steps a second at their walking speed).
 PED_STEP_LENGTH = 0.7
 

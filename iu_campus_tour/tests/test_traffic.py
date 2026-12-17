@@ -233,3 +233,81 @@ def test_scene_is_the_collision_source_for_traffic():
     w = CollisionWorld([])
     w.dynamic_source = scene
     assert w._hits_dynamic(np.array([a.x, config.EYE_HEIGHT, a.z], np.float32))
+
+
+def _count_turns(monkeypatch):
+    turns = []
+    original = T.Agent.turn_around
+
+    def counting(agent):
+        turns.append(agent)
+        original(agent)
+    monkeypatch.setattr(T.Agent, "turn_around", counting)
+    return turns
+
+
+def test_lane_clipping_a_building_drops_to_centre_line_instead_of_turning(monkeypatch):
+    turns = _count_turns(monkeypatch)
+    graph = {(0.0, 0.0): {(60.0, 0.0): 60.0}, (60.0, 0.0): {(0.0, 0.0): 60.0}}
+    # Centre line z=0 is clear; the 1.6 m lane at z=+1.6 runs into this box.
+    box = rings_to_edges([[(20, 0.8), (30, 0.8), (30, 5), (20, 5)]])
+    car = T.Agent("car", graph, np.random.default_rng(0), (0.0, 0.0), (60.0, 0.0), 6.0, 1.6, 1.0, 4.2, 1.5, 0)
+    furthest = 0.0
+    for _ in range(200):
+        car.update(0.05, [car], None, [box])
+        furthest = max(furthest, car.x)
+        assert not point_in_edges(car.x, car.z, box)
+    assert not turns and furthest > 35.0
+
+
+# A 40 m campus square, an outside loop south of it, and one gate road running north into it.
+CAMPUS = rings_to_edges([[(0, 0), (40, 0), (40, 40), (0, 40)]])
+GATE = (20.0, -20.0)
+CAMPUS_ROADS = [{"kind": "service", "points": [[-60, -60], [100, -60], [100, -20], [20, -20], [-60, -20], [-60, -60]]},
+                {"kind": "service", "points": [[20, -20], [20, 10], [20, 30]]}]
+
+
+def _campus_traffic():
+    ts = T.build_traffic(CAMPUS_ROADS, [], {"cars": 2, "pedestrians": 4, "signals": False}, seed=4)
+    ts.campus_edges = CAMPUS
+    return ts
+
+
+def test_traffic_outside_a_closed_campus_stays_out_and_visible(monkeypatch):
+    turns = _count_turns(monkeypatch)
+    ts = _campus_traffic()
+    outside = [a for a in ts.agents if not point_in_edges(a.x, a.z, CAMPUS)]
+    assert len(outside) >= 4
+    for _ in range(1200):
+        ts.set_open(False)
+        ts.update(0.05, (500.0, 500.0))
+        for a in outside:
+            assert not a.hidden and not point_in_edges(a.x, a.z, CAMPUS)
+    # Only those caught on the gate road at closing time turn back, once each.
+    assert len(turns) <= len(outside)
+
+
+def test_morning_arrivals_come_in_through_the_gate_away_from_the_player():
+    ts = _campus_traffic()
+    ts.set_open(False)
+    for a in ts.agents:
+        a.hidden = True
+    ts.set_open(True)
+
+    for _ in range(40):
+        ts.update(0.05, (GATE[0], GATE[1] - 10.0))
+    assert all(a.hidden for a in ts.agents)
+
+    appeared = {}
+    for step in range(1200):
+        ts.update(0.05, (500.0, 500.0))
+        for a in ts.agents:
+            if not a.hidden and id(a) not in appeared:
+                appeared[id(a)] = (step, a.x, a.z, a.destination)
+    assert len(appeared) == len(ts.agents)
+    steps = sorted(step for step, *_ in appeared.values())
+    gaps = [b - a for a, b in zip(steps, steps[1:])]
+    assert min(gaps) * 0.05 >= T.ARRIVAL_INTERVAL - 0.06
+    for _step, x, z, dest in appeared.values():
+        assert math.hypot(x - GATE[0], z - GATE[1]) < 2.0
+        assert dest is not None and point_in_edges(dest[0], dest[1], CAMPUS)
