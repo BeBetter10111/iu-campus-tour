@@ -167,11 +167,19 @@ def test_polygon_flat_faces_up():
                - abs(signed_area(L_SHAPE))) < 1e-3
 def test_ground_textures_tileable():
     import graphics.procedural_textures as pt
-    for name, a in (("grass", pt.grass_array()), ("asphalt", pt.asphalt_array())):
+    for name, a in (("grass", pt.grass_array()), ("asphalt", pt.asphalt_array()),
+                    ("cycleway", pt.cycleway_array()), ("gravel", pt.gravel_array())):
         seam = np.abs(a[:, 0, :3].astype(int) - a[:, -1, :3].astype(int)).mean()
         seam_v = np.abs(a[0, :, :3].astype(int) - a[-1, :, :3].astype(int)).mean()
         inner = np.abs(a[:, 50, :3].astype(int) - a[:, 51, :3].astype(int)).mean()
         assert seam < inner * 1.5 + 2 and seam_v < inner * 1.5 + 2, (name, seam, seam_v, inner)
+def test_every_road_kind_has_a_ground_texture():
+    from graphics.procedural_textures import _GROUND
+    from scene.osm_campus import ROAD_STYLE, ROAD_WIDTHS, VEHICLE_KINDS
+    assert set(ROAD_STYLE) == set(ROAD_WIDTHS)
+    assert all(style[0] in _GROUND for style in ROAD_STYLE.values())
+    car_y = min(ROAD_STYLE[k][2] for k in VEHICLE_KINDS)
+    assert all(ROAD_STYLE[k][2] < car_y for k in ROAD_STYLE if k not in VEHICLE_KINDS)
 GRID = [{"id": "r1", "kind": "service", "points": [[0, 0], [50, 0], [100, 0], [100, 100]]},
         {"id": "r2", "kind": "service", "points": [[100, 100], [0, 100], [0, 0]]},
         {"id": "r3", "kind": "footway", "points": [[0, 0], [50, 0], [50, 50]]},

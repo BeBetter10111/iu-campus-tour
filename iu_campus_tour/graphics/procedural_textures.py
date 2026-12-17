@@ -29,6 +29,7 @@ MARKED_TILE = 8.0
 PAVING_TILE = 2.0
 CONCRETE_TILE = 4.0
 SIDEWALK_TILE = 2.0
+GRAVEL_TILE = 3.0
 
 
 def _load_image(name, mode):
@@ -213,7 +214,7 @@ FACADE_STRENGTH = 1.4
 # Relief from brightness for textures without a hand-made height (signs, logos, loaded images).
 LUMA_KINDS = {"iu_sign", "iu_logo", "stone"}
 GROUND_RELIEF = {"grass": 0.9, "asphalt": 0.9, "asphalt_marked": 0.9, "paving": 1.3,
-                 "concrete": 0.7, "crossing": 0.9, "sidewalk": 1.2}
+                 "concrete": 0.7, "crossing": 0.9, "sidewalk": 1.2, "cycleway": 0.9, "gravel": 1.4}
 
 
 def _luma(rgb):
@@ -345,6 +346,24 @@ def asphalt_array(size=256, marked=False, seed=11):
     return img
 
 
+def cycleway_array(size=256, seed=17):
+    rng = np.random.default_rng(seed)
+    n1, n2 = _periodic_noise(size, 1.0, rng), _periodic_noise(size, 0.2, rng)
+    rgb = np.array([132, 62, 56], dtype=np.float64) + n1[..., None] * 4 + n2[..., None] * 5
+    rgb[rng.random((size, size)) > 0.985] += 18
+    return _to_rgba(rgb)
+
+
+def gravel_array(size=256, seed=19):
+    rng = np.random.default_rng(seed)
+    big, fine = _periodic_noise(size, 1.2, rng), _periodic_noise(size, 0.1, rng)
+    rgb = np.array([170, 152, 120], dtype=np.float64) + big[..., None] * 7 + fine[..., None] * 9
+    grit = rng.random((size, size))
+    rgb[grit > 0.97] += 28
+    rgb[grit < 0.03] -= 34
+    return _to_rgba(rgb)
+
+
 def crossing_array(size=64):
     img = asphalt_array(size=size, seed=13)
     img[:, : size // 2, :3] = np.clip(img[:, : size // 2, :3].astype(int) + 165, 0, 236).astype(np.uint8)
@@ -400,7 +419,8 @@ def sidewalk_array(size=256, seed=9):
 
 _GROUND = {"grass": grass_array, "asphalt": asphalt_array,
            "asphalt_marked": lambda: asphalt_array(marked=True), "paving": paving_array,
-           "concrete": concrete_array, "crossing": crossing_array, "sidewalk": sidewalk_array}
+           "concrete": concrete_array, "crossing": crossing_array, "sidewalk": sidewalk_array,
+           "cycleway": cycleway_array, "gravel": gravel_array}
 _ground_cache = {}
 
 

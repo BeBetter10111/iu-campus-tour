@@ -11,7 +11,7 @@ from graphics.mesh import Mesh, create_box
 from graphics.procedural_textures import (facade_texture, window_layout, ground_texture as make_ground_texture,
                                           vegetation_textures,
                                           FLOOR_H, TILE_W, GRASS_TILE, ASPHALT_TILE, PAVING_TILE,
-                                          CONCRETE_TILE)
+                                          CONCRETE_TILE, MARKED_TILE, GRAVEL_TILE)
 from graphics.roads import polyline_strip, polygon_flat, merge_meshes
 from graphics.stairs import Stair, stairs_mesh
 from graphics.vegetation import build_plants
@@ -28,7 +28,20 @@ DATA_DIR = config.DATA_DIR
 ROAD_Y = 0.030
 ROAD_WIDTHS = {"tertiary": 8.5, "tertiary_link": 5.5, "residential": 6.5, "unclassified": 5.5, "service": 5.5,
                "track": 3.5, "cycleway": 3.0, "pedestrian": 4.5, "footway": 2.8, "path": 2.2}
-ROAD_STYLE = {kind: ("asphalt", width, ROAD_Y, ASPHALT_TILE, False) for kind, width in ROAD_WIDTHS.items()}
+# Just under car roads (and their 0-0.002 jitter) so roads cover footways where they cross.
+FOOT_Y = ROAD_Y - 0.003
+_MARKED = ("asphalt_marked", MARKED_TILE, True, ROAD_Y)
+_PLAIN = ("asphalt", ASPHALT_TILE, False, ROAD_Y)
+_PAVED = ("paving", PAVING_TILE, False, FOOT_Y)
+_GRAVEL = ("gravel", GRAVEL_TILE, False, FOOT_Y)
+# kind -> (texture, tile, full_width, y)
+ROAD_LOOKS = {"tertiary": _MARKED, "residential": _MARKED, "unclassified": _MARKED,
+              "tertiary_link": _PLAIN, "service": _PLAIN,
+              "footway": _PAVED, "pedestrian": _PAVED,
+              "cycleway": ("cycleway", ASPHALT_TILE, False, FOOT_Y),
+              "path": _GRAVEL, "track": _GRAVEL}
+ROAD_STYLE = {kind: (ROAD_LOOKS[kind][0], width, ROAD_LOOKS[kind][3], ROAD_LOOKS[kind][1], ROAD_LOOKS[kind][2])
+              for kind, width in ROAD_WIDTHS.items()}
 VEHICLE_KINDS = {"tertiary", "tertiary_link", "residential", "unclassified", "service"}
 GATE_KINDS = VEHICLE_KINDS
 
