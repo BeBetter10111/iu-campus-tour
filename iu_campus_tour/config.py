@@ -96,6 +96,8 @@ STATIC_CHUNK_SIZE = 64.0
 
 PLAYER_RADIUS = 0.3
 PLAYER_HEAD_GAP = 0.2
+# Tallest ledge the player walks onto without jumping; anything higher blocks.
+STEP_HEIGHT = 0.35
 
 # Third-person view (Free mode, V to toggle). Distances in metres behind the shoulder.
 TP_DISTANCE = 3.5

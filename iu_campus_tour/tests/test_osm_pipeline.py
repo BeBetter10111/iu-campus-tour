@@ -296,12 +296,10 @@ def test_vegetation_respects_constraints():
 def test_fence_gate_gap_and_collision_boxes():
     from graphics.fence import fence_for_polygon, FENCE_HEIGHT
     ring = [(0, 0), (20, 0), (20, 10), (0, 10)]
-    (v, i), boxes, rep = fence_for_polygon(ring, gates=[{"at": [10, 0.2], "width": 4.0}])
-    assert rep[0]["ok"] and np.all(boxes[:, 4] <= FENCE_HEIGHT + 1e-6) and FENCE_HEIGHT < 0.6
+    (v, i), shapes, rep = fence_for_polygon(ring, gates=[{"at": [10, 0.2], "width": 4.0}])
+    assert rep[0]["ok"] and all(y1 <= FENCE_HEIGHT + 1e-6 for _, _, y1 in shapes) and FENCE_HEIGHT < 0.6
     assert len(v) > 0 and len(i) % 3 == 0
-    cover = [b for b in boxes if b[2] < 0.5 and b[5] < 0.5 and b[0] < 11.8 and b[3] > 8.2]
-    assert not cover
-    w = CollisionWorld([types.SimpleNamespace(collidable=False, collider_boxes=boxes)]); y = config.EYE_HEIGHT
+    w = CollisionWorld([types.SimpleNamespace(collidable=False, collider_shapes=shapes)]); y = config.EYE_HEIGHT
     assert w.collides(np.array([3.0, y, 0.0])) and not w.collides(np.array([10.0, y, 0.0]))
     assert (v[:, 1].max() <= FENCE_HEIGHT + 1e-6)
     _, boxes2, rep2 = fence_for_polygon(ring, gates=[{"at": [100, 100], "width": 4.0}])
@@ -367,7 +365,7 @@ def test_ray_road_hit_and_oblique():
     assert ray_road_hit(np.array([0.0, 0.0]), np.array([0.0, -1.0]), segs, 30) is None
     assert ray_road_hit(np.array([200.0, 0.0]), np.array([0.0, 1.0]), segs, 30) is None
 def test_benches_random_but_valid():
-    from graphics.furniture import place_benches, benches_mesh, bench_box, BENCH_LENGTH
+    from graphics.furniture import place_benches, benches_mesh, BENCH_LENGTH
     poly = [[-85, -11.5], [7.5, -11.5], [7.5, -2.0], [-85, -2.0]]
     avoid = [(-80.7, -6.8, 4.0), (-34.2, -6.8, 4.0), (-29.0, -6.75, 5.0)]
     a = place_benches(poly, 5, 10.0, avoid, np.random.default_rng(7))
@@ -379,9 +377,9 @@ def test_benches_random_but_valid():
         assert all(np.hypot(x - ax, z - az) >= r for ax, az, r in avoid)
         assert all(np.hypot(x - o[0], z - o[1]) >= 10.0 for o in a[:i])
         assert (bs == 1) == (z > -6.75)
-    (v, idx), boxes = benches_mesh(a)
-    assert len(boxes) == 5 and BENCH_LENGTH >= 1.8
-    assert np.allclose(boxes[:, 4], 0.95) and (v[:, 1].max() <= 0.95 + 1e-6)
+    (v, idx), shapes = benches_mesh(a)
+    assert len(shapes) == 10 and BENCH_LENGTH >= 1.8
+    assert max(y1 for _, _, y1 in shapes) == 0.95 and (v[:, 1].max() <= 0.95 + 1e-6)
     ng = tri_normals(v, idx)
     nv = v[idx.reshape(-1, 3)][:, 0, 3:6]
     assert np.all((ng * nv).sum(axis=1) >= -1e-9)

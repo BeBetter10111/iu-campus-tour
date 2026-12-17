@@ -41,6 +41,24 @@ def circle_hits_rings(px, pz, radius, edges):
     return point_in_edges(px, pz, edges) or dist_to_edges(px, pz, edges) < radius
 
 
+def rect_edges(x0, z0, x1, z1):
+    return rings_to_edges([[(x0, z0), (x1, z0), (x1, z1), (x0, z1)]])
+
+
+# Smallest move (nx, nz, depth) that takes the circle out of the shape, or None if they don't touch.
+def circle_push(px, pz, radius, edges):
+    dist, cx, cz = nearest_on_edges(px, pz, edges)
+    inside = point_in_edges(px, pz, edges)
+    if not inside and dist >= radius:
+        return None
+    if dist < 1e-9:
+        return None
+    nx, nz = (px - cx) / dist, (pz - cz) / dist
+    if inside:
+        return -nx, -nz, dist + radius
+    return nx, nz, radius - dist
+
+
 def points_in_edges(pts, edges):
     pts = np.asarray(pts, dtype=np.float64).reshape(-1, 2)
     if len(edges) == 0 or len(pts) == 0:

@@ -368,9 +368,9 @@ def _add_doors(st, geo, acc):
 
 def _add_parking(scene, p, report, roof_tex):
     if p.get("fence", True):
-        fence, boxes, _ = fence_for_polygon(p["polygon"], p.get("gates"))
+        fence, shapes, _ = fence_for_polygon(p["polygon"], p.get("gates"))
         obj = _obj(fence, facade_texture("fence"), **FENCE_LOOK)
-        obj.collider_boxes = boxes
+        obj.collider_shapes = shapes
         scene.add(obj)
     if not p.get("roof"):
         return
@@ -441,9 +441,9 @@ def _add_paving(scene, data, landscape, styles, acc, all_pts, extra_concrete, ex
             benches += place_benches(area["polygon"], int(bench_spec["count"]),
                                      float(bench_spec.get("min_spacing", 9.0)), avoid, rng)
     if benches:
-        mesh, boxes = benches_mesh(benches)
+        mesh, shapes = benches_mesh(benches)
         obj = _obj(mesh, facade_texture("stone"), specular=0.08, shininess=16.0)
-        obj.collider_boxes = boxes
+        obj.collider_shapes = shapes
         scene.add(obj)
         scene.benches = benches
     acc.asphalt = asphalt
@@ -458,13 +458,14 @@ def _add_campus_fence(scene, data, landscape, styles, report):
     gates = [dict(g) for g in boundary.get("gates", [])]
     if boundary.get("auto_gates", True):
         gates += gates_from_roads(ring, data.get("roads", []), styles, kinds=GATE_KINDS)
-    (solid_mesh, bar_mesh), boxes, _ = perimeter_fence(
+    (solid_mesh, bar_mesh), shapes, _ = perimeter_fence(
         ring, gates, height=float(boundary.get("height", PERIMETER_HEIGHT)))
     for mesh, tex, look in ((solid_mesh, "stone", dict(specular=0.10, shininess=24.0)),
                             (bar_mesh, "fence", dict(specular=0.22, shininess=32.0))):
         obj = _obj(mesh, facade_texture(tex), **look)
-        obj.collider_boxes = boxes
         scene.add(obj)
+    # One set of colliders for the whole fence, not one per mesh.
+    obj.collider_shapes = shapes
 
 
 def _config_tour_specs():

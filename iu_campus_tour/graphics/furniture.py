@@ -2,7 +2,7 @@ import math
 
 import numpy as np
 
-from graphics.fence import oriented_box
+from graphics.fence import oriented_box, oriented_rect
 from graphics.roads import merge_meshes
 
 BENCH_LENGTH = 2.0
@@ -25,11 +25,12 @@ def bench_parts(cx, cz, ang, back_sign=1, length=BENCH_LENGTH, depth=BENCH_DEPTH
     return parts
 
 
-def bench_box(cx, cz, ang, length=BENCH_LENGTH, depth=BENCH_DEPTH):
-    c, s = abs(math.cos(ang)), abs(math.sin(ang))
-    half_x = (length * c + depth * s) / 2
-    half_z = (length * s + depth * c) / 2
-    return [cx - half_x, 0.0, cz - half_z, cx + half_x, BACKREST_TOP, cz + half_z]
+# Two collider prisms: the seat (low enough to jump onto) and the thin backrest strip.
+def bench_shapes(cx, cz, ang, back_sign=1, length=BENCH_LENGTH, depth=BENCH_DEPTH):
+    across = np.array([-math.sin(ang), math.cos(ang)])
+    back = np.array([cx, cz]) + across * back_sign * (depth / 2 - 0.08)
+    return [(oriented_rect(cx, cz, length, depth, ang), 0.0, SEAT_TOP),
+            (oriented_rect(back[0], back[1], length, 0.16, ang), 0.0, BACKREST_TOP)]
 
 
 def place_benches(polygon, count, min_spacing, avoid, rng, edge_offset=0.6):
@@ -61,8 +62,8 @@ def place_benches(polygon, count, min_spacing, avoid, rng, edge_offset=0.6):
 
 def benches_mesh(placements):
     parts = [part for cx, cz, ang, back_sign in placements for part in bench_parts(cx, cz, ang, back_sign)]
-    boxes = np.array([bench_box(cx, cz, ang) for cx, cz, ang, _ in placements], np.float32).reshape(-1, 6)
-    return merge_meshes(parts), boxes
+    shapes = [shape for cx, cz, ang, back_sign in placements for shape in bench_shapes(cx, cz, ang, back_sign)]
+    return merge_meshes(parts), shapes
 
 
 def pergola_parts(cx, cz, ang, width=3.0, depth=2.2, height=2.8, post=0.16):

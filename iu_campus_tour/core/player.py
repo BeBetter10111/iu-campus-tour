@@ -26,9 +26,15 @@ class PlayerController:
     def grounded(self):
         return not self.camera.fly_mode and self.jump_velocity == 0.0
 
+    # Ground is the terrain (stairs) or a low ledge the player can stand on, whichever is higher.
     def eye_height_here(self):
         position = self.camera.position
-        return self.ground_at(position[0], position[2]) + config.EYE_HEIGHT
+        x, z = float(position[0]), float(position[2])
+        ground = self.ground_at(x, z)
+        if self.collision is not None:
+            feet = float(position[1]) - config.EYE_HEIGHT
+            ground = max(ground, self.collision.support_height(x, z, feet))
+        return ground + config.EYE_HEIGHT
 
     def spot_is_clear(self, x, z):
         y = self.ground_at(x, z) + config.EYE_HEIGHT

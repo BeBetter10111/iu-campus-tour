@@ -92,7 +92,7 @@ def test_disabled_audio_is_silent():
 def test_jump_reports_start_and_landing():
     camera = SimpleNamespace(fly_mode=False, position=np.array([0.0, config.EYE_HEIGHT, 0.0], np.float32),
                              process_mouse=lambda *a: None, get_move_delta=lambda keys, dt: (0.0, 0.0, 0.0))
-    collision = SimpleNamespace(move=lambda pos, delta: pos)
+    collision = SimpleNamespace(move=lambda pos, delta: pos, support_height=lambda x, z, feet: 0.0)
     player = PlayerController(camera, collision, ground_at=lambda x, z: 0.0)
     assert player.try_jump() is True
     assert player.try_jump() is False

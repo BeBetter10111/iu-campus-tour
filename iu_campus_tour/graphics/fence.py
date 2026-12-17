@@ -20,17 +20,23 @@ PICKET = 0.03
 PICKET_SPACING = 0.22
 GATE_PILLAR_EXTRA = 0.3
 
-COLLIDER_PIECE = 3.0
 GAP_TOLERANCE = 0.05
+# Collider padding on each side of a fence, in metres.
+FENCE_PAD = 0.05
+PERIMETER_PAD = 0.15
+
+
+def oriented_rect(cx, cz, length, width, ang):
+    ax, az = np.cos(ang), np.sin(ang)
+    bx, bz = -az, ax
+    half_length, half_width = length / 2, width / 2
+    return [(float(cx + sl * half_length * ax + sw * half_width * bx),
+             float(cz + sl * half_length * az + sw * half_width * bz))
+            for sl, sw in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
 
 
 def oriented_box(cx, cz, y0, y1, length, width, ang):
-    c, s = np.cos(ang), np.sin(ang)
-    ax, az = c, s
-    bx, bz = -s, c
-    half_length, half_width = length / 2, width / 2
-    corners = [(cx + sl * half_length * ax + sw * half_width * bx, cz + sl * half_length * az + sw * half_width * bz)
-               for sl, sw in ((-1, -1), (1, -1), (1, 1), (-1, 1))]
+    corners = oriented_rect(cx, cz, length, width, ang)
     verts, idx = [], []
 
     for k in range(4):
@@ -67,20 +73,15 @@ def _snap_gates(edges, gates, max_dist=GATE_SNAP_MAX):
     return gaps, report
 
 
-def _boxes_along(p0, d, a, seg, height, pad):
-    boxes = []
-    m = max(int(np.ceil(seg / COLLIDER_PIECE)), 1)
-    for j in range(m):
-        q0, q1 = p0 + d * (a + seg * j / m), p0 + d * (a + seg * (j + 1) / m)
-        boxes.append([min(q0[0], q1[0]) - pad, 0.0, min(q0[1], q1[1]) - pad,
-                      max(q0[0], q1[0]) + pad, height, max(q0[1], q1[1]) + pad])
-    return boxes
+# One collider prism (ring, y0, y1) hugging a straight fence piece, padded on every side.
+def _shape_along(mid, seg, ang, thickness, height, pad):
+    return oriented_rect(mid[0], mid[1], seg + 2 * pad, thickness + 2 * pad, ang), 0.0, height
 
 
 def fence_for_polygon(ring, gates=None, height=FENCE_HEIGHT):
     edges = ring_edges(ring)
     gaps, report = _snap_gates(edges, gates)
-    parts, boxes = [], []
+    parts, shapes = [], []
     for i, (p0, _, edge_len, d, _) in enumerate(edges):
         ang = float(np.arctan2(d[1], d[0]))
         for a, b in solid_pieces(gaps[i], edge_len, GAP_TOLERANCE):
@@ -92,8 +93,8 @@ def fence_for_polygon(ring, gates=None, height=FENCE_HEIGHT):
             for j in range(k + 1):
                 c = p0 + d * (a + seg * j / k)
                 parts.append(oriented_box(c[0], c[1], 0.0, height, POST, POST, ang))
-            boxes += _boxes_along(p0, d, a, seg, height, 0.05)
-    return merge_meshes(parts), np.array(boxes, np.float32).reshape(-1, 6), report
+            shapes.append(_shape_along(mid, seg, ang, RAIL, height, FENCE_PAD))
+    return merge_meshes(parts), shapes, report
 
 
 def gates_from_roads(ring, roads, styles, extra_width=1.5, min_width=3.0, kinds=None):
@@ -125,7 +126,7 @@ def gates_from_roads(ring, roads, styles, extra_width=1.5, min_width=3.0, kinds=
 def perimeter_fence(ring, gates=None, height=PERIMETER_HEIGHT):
     edges = ring_edges(ring)
     gaps, report = _snap_gates(edges, gates)
-    solid, bars, boxes = [], [], []
+    solid, bars, shapes = [], [], []
     for i, (p0, _, edge_len, d, _) in enumerate(edges):
         ang = float(np.arctan2(d[1], d[0]))
         for a, b in solid_pieces(gaps[i], edge_len, GAP_TOLERANCE):
@@ -147,5 +148,5 @@ def perimeter_fence(ring, gates=None, height=PERIMETER_HEIGHT):
             for j in range(1, m):
                 c = p0 + d * (a + seg * j / m)
                 bars.append(oriented_box(c[0], c[1], PLINTH_H, height - 0.1, PICKET, PICKET, ang))
-            boxes += _boxes_along(p0, d, a, seg, height, 0.15)
-    return (merge_meshes(solid), merge_meshes(bars)), np.array(boxes, np.float32).reshape(-1, 6), report
+            shapes.append(_shape_along(mid, seg, ang, PLINTH_THICKNESS, height, PERIMETER_PAD))
+    return (merge_meshes(solid), merge_meshes(bars)), shapes, report
