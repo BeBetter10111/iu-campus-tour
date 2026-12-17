@@ -45,6 +45,8 @@ DESTINATION_TRIES = 8
 ARRIVAL_INTERVAL = 0.6
 ARRIVAL_MIN_PLAYER_DIST = 40.0
 ARRIVAL_GAP = {"car": 14.0, "ped": 2.5}
+# If the player is near every gate, an arrival starts up to this far (road metres) back along the outside road.
+ARRIVAL_LEAD_IN_MAX = 150.0
 ARRIVAL_SEED = 31
 
 DEFAULTS = {"enabled": True, "cars": 30, "pedestrians": 100, "parked_cars": 30,
@@ -758,32 +760,50 @@ class TrafficSystem:
                 self.arrivals = deque(self.arrivals[i] for i in order)
                 self._arrival_wait = 0.0
 
-    def _gate_is_free(self, agent, gate, player_xz):
-        if player_xz is not None:
-            if math.hypot(gate[0] - player_xz[0], gate[1] - player_xz[1]) < ARRIVAL_MIN_PLAYER_DIST:
-                return False
-        gap = ARRIVAL_GAP.get(agent.kind, 2.5)
-        return not any(math.hypot(o.x - gate[0], o.z - gate[1]) < gap for o in self.agents if not o.hidden)
+    @staticmethod
+    def _player_dist(point, player_xz):
+        if player_xz is None:
+            return math.inf
+        return math.hypot(point[0] - player_xz[0], point[1] - player_xz[1])
 
-    # Brings the next overnight agent back at a free gate, heading to somewhere on campus; False if none is free.
-    def _release_arrival(self, player_xz):
-        agent = self.arrivals[0]
-        _sub, _components, gates, outside = self._outside(agent.graph)
-        if not gates:
-            self.arrivals.popleft()
-            agent.hidden = False
-            return True
-        for i in self.rng.permutation(len(gates)):
-            gate, inner = gates[i]
-            if self._gate_is_free(agent, gate, player_xz):
-                break
-        else:
-            self.arrivals.rotate(-1)
-            return False
-        self.arrivals.popleft()
+    def _far_from_player(self, point, player_xz):
+        return self._player_dist(point, player_xz) >= ARRIVAL_MIN_PLAYER_DIST
+
+    def _clear_of_others(self, agent, point):
+        gap = ARRIVAL_GAP.get(agent.kind, 2.5)
+        return not any(math.hypot(o.x - point[0], o.z - point[1]) < gap for o in self.agents if not o.hidden)
+
+    # First off-campus node back along the road from the gate that is far from the player and clear,
+    # with the nodes from it to the gate. None if there is none within ARRIVAL_LEAD_IN_MAX;
+    # [] if there are far nodes but others are in the way of all of them.
+    def _lead_in(self, agent, gate, sub, player_xz):
+        dist, parent = {gate: 0.0}, {}
+        queue = [(0.0, gate)]
+        busy = False
+        while queue:
+            d, node = heapq.heappop(queue)
+            if d > dist[node]:
+                continue
+            if node != gate and self._far_from_player(node, player_xz):
+                if self._clear_of_others(agent, node):
+                    chain = [node]
+                    while chain[-1] != gate:
+                        chain.append(parent[chain[-1]])
+                    return chain
+                busy = True
+            for n, length in sub.get(node, {}).items():
+                nd = d + length
+                if nd <= ARRIVAL_LEAD_IN_MAX and nd < dist.get(n, math.inf):
+                    dist[n], parent[n] = nd, node
+                    heapq.heappush(queue, (nd, n))
+        return [] if busy else None
+
+    # Puts the agent at the start of chain (ending at gate), routed in through gate to somewhere on campus.
+    def _place_arrival(self, agent, chain, inner, outside):
+        steps = chain + [inner]
         agent.route.clear()
         agent.exit_dist, agent.region, agent.destination = None, None, None
-        agent._set_edge(gate, inner)
+        agent._set_edge(steps[0], steps[1])
         agent.s = 0.0
         agent.dodge = agent.dodge_target = 0.0
         agent.speed = agent.wait = agent.ghost = agent.alert = 0.0
@@ -793,8 +813,46 @@ class TrafficSystem:
         comp_of, members = agent._planning()[1]
         campus = [n for n in members[comp_of[inner]] if n not in outside and n != inner]
         if campus:
-            agent.plan_route(campus[int(self.rng.integers(len(campus)))])
+            dest = campus[int(self.rng.integers(len(campus)))]
+            agent.destination = dest
+            agent.route = deque(steps[2:] + shortest_path(agent.graph, inner, dest)[1:])
+        else:
+            agent.route = deque(steps[2:])
         agent.hidden = False
+
+    # Brings the next overnight agent back through a gate, heading to somewhere on campus; False if none is free.
+    def _release_arrival(self, player_xz):
+        agent = self.arrivals[0]
+        sub, _components, gates, outside = self._outside(agent.graph)
+        if not gates:
+            self.arrivals.popleft()
+            agent.hidden = False
+            return True
+        free = [gates[i] for i in self.rng.permutation(len(gates)) if self._clear_of_others(agent, gates[i][0])]
+        chosen = None
+        for gate, inner in free:
+            if self._far_from_player(gate, player_xz):
+                chosen = ([gate], inner)
+                break
+        else:
+            # Player is near every free gate: start further back on the outside road and walk in.
+            # Only with no such road at all, come in at the gate farthest from the player.
+            wait = False
+            for gate, inner in free:
+                chain = self._lead_in(agent, gate, sub, player_xz)
+                if chain:
+                    chosen = (chain, inner)
+                    break
+                wait = wait or chain == []
+            else:
+                if free and not wait:
+                    gate, inner = max(free, key=lambda g: self._player_dist(g[0], player_xz))
+                    chosen = ([gate], inner)
+        if chosen is None:
+            self.arrivals.rotate(-1)
+            return False
+        self.arrivals.popleft()
+        self._place_arrival(agent, chosen[0], chosen[1], outside)
         return True
 
     def _update_arrivals(self, dt, player_xz):

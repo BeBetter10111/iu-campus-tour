@@ -294,10 +294,6 @@ def test_morning_arrivals_come_in_through_the_gate_away_from_the_player():
         a.hidden = True
     ts.set_open(True)
 
-    for _ in range(40):
-        ts.update(0.05, (GATE[0], GATE[1] - 10.0))
-    assert all(a.hidden for a in ts.agents)
-
     appeared = {}
     for step in range(1200):
         ts.update(0.05, (500.0, 500.0))
@@ -311,3 +307,29 @@ def test_morning_arrivals_come_in_through_the_gate_away_from_the_player():
     for _step, x, z, dest in appeared.values():
         assert math.hypot(x - GATE[0], z - GATE[1]) < 2.0
         assert dest is not None and point_in_edges(dest[0], dest[1], CAMPUS)
+
+
+def test_morning_arrivals_walk_in_when_the_player_blocks_the_gate():
+    ts = _campus_traffic()
+    ts.set_open(False)
+    for a in ts.agents:
+        a.hidden = True
+    ts.set_open(True)
+    player = (GATE[0], GATE[1] - 10.0)
+
+    appeared = set()
+    reached = set()
+    for _ in range(4000):
+        ts.update(0.05, player)
+        for a in ts.agents:
+            if a.hidden:
+                continue
+            if id(a) not in appeared:
+                appeared.add(id(a))
+                assert math.hypot(a.x - player[0], a.z - player[1]) >= T.ARRIVAL_MIN_PLAYER_DIST - 2.0
+                assert not point_in_edges(a.x, a.z, CAMPUS)
+                assert any(math.hypot(n[0] - GATE[0], n[1] - GATE[1]) < 1.0 for n in [a.nxt, *a.route])
+            if point_in_edges(a.x, a.z, CAMPUS):
+                reached.add(id(a))
+    assert len(appeared) == len(ts.agents)
+    assert len(reached) == len(ts.agents)
