@@ -36,6 +36,8 @@ class CarDriver:
         self.look_yaw = 0.0
         self.look_pitch = 0.0
         self.seat_view = False
+        # Centre of the obstacle circle the last update ran into; None if nothing, or a wall.
+        self.hit = None
 
     def circles(self):
         return car_circles(self.x, self.z, self.yaw)
@@ -72,7 +74,8 @@ class CarDriver:
         elif abs(self.speed) > 1.0:
             self.look_yaw -= self.look_yaw * min(1.0, config.CAR_LOOK_RETURN * dt)
 
-    # Static colliders the car's circles newly touch, or obstacle circles they move further into.
+    # What the car's circles newly touch: "static" for a collider, the (x, z) centre of an obstacle
+    # circle they move further into, or None.
     def _blocked(self, collision, rows, before, after):
         for (bx, bz, _r), (ax, az, r) in zip(before, after):
             if collision is not None:
@@ -80,18 +83,21 @@ class CarDriver:
                 bottom, top = ground + config.STEP_HEIGHT, ground + CAR_TOP
                 if (collision.circle_blocked(ax, az, r, bottom, top)
                         and not collision.circle_blocked(bx, bz, r, bottom, top)):
-                    return True
+                    return "static"
             if len(rows):
                 gap = r + rows[:, 2]
                 now = np.hypot(rows[:, 0] - ax, rows[:, 1] - az)
                 was = np.hypot(rows[:, 0] - bx, rows[:, 1] - bz)
-                if np.any((now < gap) & (now < was - 1e-4)):
-                    return True
-        return False
+                hits = np.flatnonzero((now < gap) & (now < was - 1e-4))
+                if len(hits):
+                    k = hits[int(np.argmin(now[hits] - gap[hits]))]
+                    return float(rows[k, 0]), float(rows[k, 1])
+        return None
 
     # obstacles: (x, z, r, ...) rows of things the car must not drive into.
     # Returns the speed it hit something at, or 0.0.
     def update(self, keys, mouse_delta, dt, collision=None, obstacles=None):
+        self.hit = None
         self._look(mouse_delta, dt)
         self._steer(keys, dt)
         self.speed = self._new_speed(keys, dt)
@@ -105,7 +111,9 @@ class CarDriver:
             yaw = self.yaw + self.speed / config.CAR_WHEELBASE * math.tan(self.steer) * sub_dt
             x = self.x + math.cos(yaw) * self.speed * sub_dt
             z = self.z + math.sin(yaw) * self.speed * sub_dt
-            if self._blocked(collision, rows, self.circles(), car_circles(x, z, yaw)):
+            blocked = self._blocked(collision, rows, self.circles(), car_circles(x, z, yaw))
+            if blocked is not None:
+                self.hit = None if blocked == "static" else blocked
                 impact = abs(self.speed)
                 self.speed = -self.speed * config.CAR_BUMP
                 return impact

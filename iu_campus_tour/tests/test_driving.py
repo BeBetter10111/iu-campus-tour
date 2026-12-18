@@ -78,6 +78,21 @@ def test_a_low_kerb_does_not_stop_the_car():
     assert driver.x > 15.0
 
 
+def test_the_hit_names_the_obstacle_circle_but_not_a_wall():
+    driver = CarDriver(0.0, 0.0, 0.0)
+    obstacles = [(10.0, 0.0, 0.3, 1.8), (-30.0, 0.0, 0.9, 1.5)]
+    impact = 0.0
+    while not impact:
+        impact = driver.update(_keys(pygame.K_w), None, DT, None, obstacles)
+    assert driver.hit == (10.0, 0.0)
+
+    wall = types.SimpleNamespace(collidable=False, collider_boxes=[[10.0, 0.0, -5.0, 11.0, 3.0, 5.0]])
+    driver, impact = CarDriver(0.0, 0.0, 0.0), 0.0
+    while not impact:
+        impact = driver.update(_keys(pygame.K_w), None, DT, CollisionWorld([wall]))
+    assert driver.hit is None
+
+
 def test_an_obstacle_circle_stops_the_car():
     driver = CarDriver(0.0, 0.0, 0.0)
     _drive(driver, _keys(pygame.K_w), 6.0, obstacles=[(10.0, 0.0, 0.9, 1.5)])

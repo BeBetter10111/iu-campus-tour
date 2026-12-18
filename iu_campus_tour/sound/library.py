@@ -11,6 +11,11 @@ CAR_FILE = "car.mp3"
 # car.mp3 is a pass-by that swells to the end; its steady stretch (seconds) makes the engine loop.
 CAR_LOOP = (1.5, 4.2)
 LOOP_FADE_SECONDS = 0.3
+BRAKE_FILE = "car_brake.wav"
+HIT_FILE = "originals/the-car-hits-a-person.flac"
+# The screech-and-impact stretch of the hit recording (seconds); before it a car only approaches.
+HIT_CLIP = (6.3, 9.6)
+CLIP_FADE_SECONDS = 0.05
 SURFACES = tuple(STEP_FILES)
 
 # Cutting a footstep recording into single steps.
@@ -74,6 +79,18 @@ def loop_slice(samples, rate, start, end, fade=LOOP_FADE_SECONDS):
     return np.clip(out, -32768, 32767).astype(np.int16)
 
 
+# The stretch start..end (seconds) as a one-shot, faded in and out so it doesn't click.
+def clip(samples, rate, start, end, fade=CLIP_FADE_SECONDS):
+    x = np.asarray(samples, float)
+    out = x[int(start * rate):int(end * rate)].copy()
+    n = min(int(fade * rate), len(out) // 2)
+    if n:
+        ramp = np.linspace(0.0, 1.0, n)
+        out[:n] *= ramp
+        out[len(out) - n:] *= ramp[::-1]
+    return np.clip(out, -32768, 32767).astype(np.int16)
+
+
 # read_file(path) -> mono int16 samples at out_rate; make_sound(samples, rate) -> playable sound.
 def load_sounds(read_file, make_sound, out_rate, sound_dir=SOUND_DIR):
     sounds = {name: make_sound(clip, synth.SAMPLE_RATE) for name, clip in synth.build_all().items()}
@@ -86,6 +103,12 @@ def load_sounds(read_file, make_sound, out_rate, sound_dir=SOUND_DIR):
     car = sound_dir / CAR_FILE
     if car.exists():
         sounds["car"] = make_sound(loop_slice(read_file(car), out_rate, *CAR_LOOP), out_rate)
+    brake = sound_dir / BRAKE_FILE
+    if brake.exists():
+        sounds["brake"] = make_sound(read_file(brake), out_rate)
+    hit = sound_dir / HIT_FILE
+    if hit.exists():
+        sounds["car_hit"] = make_sound(clip(read_file(hit), out_rate, *HIT_CLIP), out_rate)
 
     for surface, file in STEP_FILES.items():
         path = sound_dir / file

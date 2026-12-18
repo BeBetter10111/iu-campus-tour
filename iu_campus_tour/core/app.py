@@ -34,6 +34,12 @@ SNOW_STEPS = 0.5
 ENGINE_SOUND_SPEED = 0.5
 # Hitting something faster than this (m/s) makes a thud.
 BUMP_SOUND_SPEED = 2.0
+# Braking (S or SPACE) faster than this (m/s, ~18 km/h) screeches once per press.
+BRAKE_SOUND_SPEED = 5.0
+# Running into a pedestrian faster than this (m/s) plays the hit sound instead of the thud.
+HIT_SOUND_SPEED = 1.0
+# How close (metres) a hit circle's centre must be to a pedestrian to count as them.
+HIT_MATCH_DISTANCE = 0.05
 
 
 class App:
@@ -295,6 +301,10 @@ class App:
             self._toast("View: third person (wheel to zoom)" if self.third_person else "View: first person")
 
     def _driving_key(self, key):
+        speed = self.driver.speed
+        if (key == pygame.K_s and speed > BRAKE_SOUND_SPEED) or \
+                (key == pygame.K_SPACE and abs(speed) > BRAKE_SOUND_SPEED):
+            self._sfx("brake")
         if key == pygame.K_TAB:
             self._set_mouse_capture(not self.mouse_captured)
             self._toast("Mouse: camera control" if self.mouse_captured
@@ -372,13 +382,24 @@ class App:
 
     def _drive(self, keys, mouse_delta, dt):
         driver, parked = self.driver, self.scene.parked_cars
-        if driver.update(keys, mouse_delta, dt, self.collision, self.scene.circles()) > BUMP_SOUND_SPEED:
+        impact = driver.update(keys, mouse_delta, dt, self.collision, self.scene.circles())
+        if impact > HIT_SOUND_SPEED and self._hit_pedestrian(driver.hit):
+            self._sfx("car_hit")
+        elif impact > BUMP_SOUND_SPEED:
             self._sfx("land")
         parked.set_driven_pose(driver.x, driver.z, driver.yaw)
         parked.set_driven_visible(not driver.seat_view)
         driver.seat_camera(self.camera)
         if not driver.seat_view:
             self.car_camera.update(dt)
+
+    def _hit_pedestrian(self, point):
+        traffic = getattr(self.scene, "traffic", None)
+        if point is None or traffic is None:
+            return False
+        return any(agent.kind == "ped" and not agent.hidden
+                   and math.hypot(agent.x - point[0], agent.z - point[1]) < HIT_MATCH_DISTANCE
+                   for agent in traffic.agents)
 
     @property
     def _third_person_view(self):

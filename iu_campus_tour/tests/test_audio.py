@@ -125,10 +125,29 @@ def test_loop_slice_has_the_requested_length():
     assert len(out) == 2000 and out.dtype == np.int16
 
 
+def test_clip_cuts_the_stretch_and_fades_both_ends():
+    rate = 1000
+    out = library.clip(np.full(10000, 20000, np.int16), rate, 2.0, 5.0, fade=0.1)
+    assert len(out) == 3000 and out.dtype == np.int16
+    assert abs(int(out[0])) < 500 and abs(int(out[-1])) < 500 and out[1500] == 20000
+
+
+def test_brake_and_hit_recordings_load_when_present(tmp_path):
+    (tmp_path / "originals").mkdir()
+    for name in (library.BRAKE_FILE, library.HIT_FILE):
+        (tmp_path / name).write_bytes(b"")
+    rate = 1000
+    sounds = library.load_sounds(lambda path: np.full(12 * rate, 1000, np.int16), lambda samples, r: samples,
+                                 rate, sound_dir=tmp_path)
+    assert len(sounds["brake"]) == 12 * rate
+    start, end = library.HIT_CLIP
+    assert len(sounds["car_hit"]) == int(end * rate) - int(start * rate)
+
+
 def test_missing_files_fall_back_to_synth(tmp_path):
     sounds = library.load_sounds(lambda path: None, lambda samples, rate: samples, 44100, sound_dir=tmp_path)
     assert {"rain", "storm", "wind", "birds", "crickets", "thunder"} <= set(sounds)
-    assert "car" not in sounds
+    assert "car" not in sounds and "brake" not in sounds and "car_hit" not in sounds
     assert library.step_names(sounds)["grass"] == [f"step{v}" for v in range(synth.FOOTSTEP_VARIANTS)]
 
 
