@@ -49,6 +49,11 @@ ARRIVAL_GAP = {"car": 14.0, "ped": 2.5}
 ARRIVAL_LEAD_IN_MAX = 150.0
 ARRIVAL_SEED = 31
 
+# The simulation advances in fixed steps of SIM_STEP seconds, whatever the frame rate; drawing blends
+# the last two steps. A frame longer than MAX_STEPS_PER_FRAME steps (under ~6 fps) drops the excess.
+SIM_STEP = 1 / 30
+MAX_STEPS_PER_FRAME = 5
+
 DEFAULTS = {"enabled": True, "cars": 30, "pedestrians": 100, "parked_cars": 30,
             "car_speed": 6.0, "ped_speed": 1.3, "seed": 2000,
             "signals": True, "signals_max": SIGNAL_MAX}
@@ -310,6 +315,24 @@ class Agent:
         self._set_edge(node, nxt)
         self.x, self.z = self._target()
         self.yaw = self._heading
+        self.snap()
+
+    # Pose at the start of the coming step, for interpolate.
+    def keep_previous(self):
+        self.px, self.pz, self.pyaw, self.pphase = self.x, self.z, self.yaw, self.phase
+
+    # After a jump: draw it where it is now, without blending from the old spot.
+    def snap(self):
+        self.keep_previous()
+        self.rx, self.rz, self.ryaw, self.rphase = self.x, self.z, self.yaw, self.phase
+
+    # Drawn pose: alpha of the way from the previous step's pose to the current one.
+    def interpolate(self, alpha):
+        self.rx = self.px + (self.x - self.px) * alpha
+        self.rz = self.pz + (self.z - self.pz) * alpha
+        yaw_diff = (self.yaw - self.pyaw + math.pi) % (2 * math.pi) - math.pi
+        self.ryaw = self.pyaw + yaw_diff * alpha
+        self.rphase = self.pphase + (self.phase - self.pphase) * alpha
 
     def _set_edge(self, a, b):
         self.node, self.nxt = a, b
@@ -653,9 +676,9 @@ class Agent:
 
     def pose(self):
         if self.kind == "ped":
-            return (self.x, abs(math.sin(self.phase)) * 0.05, self.z, -math.degrees(self.yaw),
-                    math.sin(self.phase) * 4.0)
-        return self.x, 0.04, self.z, -math.degrees(self.yaw), 0.0
+            return (self.rx, abs(math.sin(self.rphase)) * 0.05, self.rz, -math.degrees(self.ryaw),
+                    math.sin(self.rphase) * 4.0)
+        return self.rx, 0.04, self.rz, -math.degrees(self.ryaw), 0.0
 
 
 def exit_distances(graph, campus_edges):
@@ -692,6 +715,10 @@ class TrafficSystem:
         self.arrivals = deque()
         self._arrival_wait = 0.0
         self.rng = np.random.default_rng(ARRIVAL_SEED)
+        # Game time not yet simulated, under one SIM_STEP; alpha is that as a fraction of a step.
+        self._acc = 0.0
+        self.alpha = 1.0
+        self.steps = 0
 
     def _has_campus(self):
         return self.campus_edges is not None and len(self.campus_edges) > 0
@@ -819,6 +846,7 @@ class TrafficSystem:
         else:
             agent.route = deque(steps[2:])
         agent.hidden = False
+        agent.snap()
 
     # Brings the next overnight agent back through a gate, heading to somewhere on campus; False if none is free.
     def _release_arrival(self, player_xz):
@@ -827,6 +855,7 @@ class TrafficSystem:
         if not gates:
             self.arrivals.popleft()
             agent.hidden = False
+            agent.snap()
             return True
         free = [gates[i] for i in self.rng.permutation(len(gates)) if self._clear_of_others(agent, gates[i][0])]
         chosen = None
@@ -863,7 +892,19 @@ class TrafficSystem:
             self._arrival_wait = ARRIVAL_INTERVAL
 
     def update(self, dt, player_xz=None):
-        dt = min(dt, 0.1)
+        self._acc = min(self._acc + max(dt, 0.0), SIM_STEP * MAX_STEPS_PER_FRAME)
+        while self._acc >= SIM_STEP:
+            for agent in self.agents:
+                agent.keep_previous()
+            self._step(SIM_STEP, player_xz)
+            self._acc -= SIM_STEP
+            self.steps += 1
+        self.alpha = self._acc / SIM_STEP
+        for agent in self.agents:
+            if not agent.hidden:
+                agent.interpolate(self.alpha)
+
+    def _step(self, dt, player_xz):
         for signal in self.signals:
             signal.update(dt)
         self._update_arrivals(dt, player_xz)
@@ -916,6 +957,7 @@ def _spawn(kind, graph, n, rng, min_gap, avoid, speed, lane_fn, radius, length, 
         agent.s = rng.uniform(1.0, agent._edge_len - 1.0)
         agent.x, agent.z = agent._target()
         agent.yaw = agent._heading
+        agent.snap()
         if any(math.hypot(agent.x - ax, agent.z - az) < spawn_clear for ax, az in avoid):
             continue
         if any(math.hypot(agent.x - other.x, agent.z - other.z) < min_gap for other in agents):

@@ -25,7 +25,7 @@ def _figure():
 
 
 def _agent(x=0.0, z=0.0, yaw=0.0, speed=1.3, hidden=False):
-    return SimpleNamespace(x=x, z=z, yaw=yaw, speed=speed, hidden=hidden)
+    return SimpleNamespace(x=x, z=z, yaw=yaw, rx=x, rz=z, ryaw=yaw, speed=speed, hidden=hidden)
 
 
 def _entity(agents):
@@ -68,11 +68,11 @@ def test_walking_figure_swings_its_legs_and_a_stopped_one_stands():
     # x of the left thigh's bone axis: the leg points forward (+X) and back as it swings.
     thigh_x = []
     for _ in range(90):
-        agent.x += agent.speed / 60
+        agent.rx += agent.speed / 60
         figure.animate(1 / 60, agent, near=True)
         thigh_x.append(-figure.parts[BONE["thigh_l"]].model[0, 1])
     assert min(thigh_x) < -0.2 and max(thigh_x) > 0.2
-    assert abs(figure.parts[BONE["pelvis"]].model[0, 3] - agent.x) < 1e-3
+    assert abs(figure.parts[BONE["pelvis"]].model[0, 3] - agent.rx) < 1e-3
 
     agent.speed = 0.0
     for _ in range(120):

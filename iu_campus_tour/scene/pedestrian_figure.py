@@ -48,13 +48,13 @@ class PedestrianFigure:
         if near != self.near:
             self.near = near
             self._show()
-        heading = -math.degrees(agent.yaw)
+        heading = -math.degrees(agent.ryaw)
         if not near:
-            self.far.set_pose(agent.x, 0.0, agent.z, heading)
+            self.far.set_pose(agent.rx, 0.0, agent.rz, heading)
             return None
-        velocity = (math.cos(agent.yaw) * agent.speed, math.sin(agent.yaw) * agent.speed)
+        velocity = (math.cos(agent.ryaw) * agent.speed, math.sin(agent.ryaw) * agent.speed)
         angles = self.gait.step(dt, velocity, False, False, heading=heading)
-        return (agent.x, 0.0, agent.z), heading, angles
+        return (agent.rx, 0.0, agent.rz), heading, angles
 
     def animate(self, dt, agent, near):
         animate_figures(dt, [(self, agent, near)])

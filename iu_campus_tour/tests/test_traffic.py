@@ -5,6 +5,7 @@ import sys
 import types
 
 import numpy as np
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -333,3 +334,36 @@ def test_morning_arrivals_walk_in_when_the_player_blocks_the_gate():
                 reached.add(id(a))
     assert len(appeared) == len(ts.agents)
     assert len(reached) == len(ts.agents)
+
+
+def _run_steps(ts, frame_dt, steps):
+    while ts.steps < steps:
+        left = (steps - ts.steps) * T.SIM_STEP - ts._acc
+        ts.update(min(frame_dt, left + 1e-9))
+
+
+def test_traffic_is_frame_rate_independent():
+    fast, slow = _campus_traffic(), _campus_traffic()
+    _run_steps(fast, 1 / 144, 600)
+    _run_steps(slow, 0.15, 600)
+    assert fast.steps == slow.steps == 600
+    for a, b in zip(fast.agents, slow.agents):
+        assert (a.node, a.nxt, a.hidden) == (b.node, b.nxt, b.hidden)
+        assert abs(a.x - b.x) < 1e-6 and abs(a.z - b.z) < 1e-6
+
+
+def test_render_pose_interpolates_between_steps():
+    ts = _campus_traffic()
+    _run_steps(ts, 0.05, 60)
+    car = next(a for a in ts.agents if a.kind == "car" and a.speed > 0.5)
+    ts.update(T.SIM_STEP / 2)
+    assert 0.4 < ts.alpha < 0.6
+    moved = math.hypot(car.x - car.px, car.z - car.pz)
+    assert moved > 0.01
+    assert math.hypot(car.rx - car.px, car.rz - car.pz) == pytest.approx(moved * ts.alpha)
+    assert math.hypot(car.x - car.rx, car.z - car.rz) == pytest.approx(moved * (1 - ts.alpha))
+
+    _sub, _components, gates, outside = ts._outside(car.graph)
+    gate, inner = gates[0]
+    ts._place_arrival(car, [gate], inner, outside)
+    assert (car.rx, car.rz, car.ryaw) == (car.x, car.z, car.yaw)
