@@ -145,6 +145,22 @@ def test_parking_rows_leave_room_to_drive_out():
         assert abs(za - zb) - 2 * (CAR_CIRCLE_OFFSET + CAR_CIRCLE_RADIUS) >= 6.0
 
 
+def test_open_lot_spots_keep_clear_of_roads_buildings_and_trees():
+    from scene.geometry2d import circle_hits_rings
+    from scene.parked_cars import car_circles
+    lot = [(0, 0), (80, 0), (80, 60), (0, 60)]
+    road = np.array([[0.0, 30.0, 80.0, 30.0]])
+    building = rings_to_edges([[(50, 5), (75, 5), (75, 25), (50, 25)]])
+    trees = [(20.0, 45.0, 1.2)]
+    spots = T.open_lot_spots(lot, np.random.default_rng(4), 500, road, [building], trees)
+    assert len(spots) > 10
+    for x, z in spots:
+        assert abs(z - 30.0) >= T.PARKING_ROAD_CLEAR
+        assert not any(circle_hits_rings(cx, cz, r, building) for cx, cz, r in car_circles(x, z, -math.pi / 2))
+        assert math.hypot(x - 20.0, z - 45.0) >= 1.2 + T.PARKING_TREE_CLEAR
+    assert len(T.open_lot_spots(lot, np.random.default_rng(4), 5, road, [building], trees)) == 5
+
+
 STRAIGHT = [{"kind": "service", "points": [[0, 0], [100, 0], [200, 0]]}]
 
 

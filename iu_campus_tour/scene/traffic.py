@@ -56,7 +56,7 @@ PLAYER_CIRCLE_RADIUS = 0.35
 SIM_STEP = 1 / 30
 MAX_STEPS_PER_FRAME = 5
 
-DEFAULTS = {"enabled": True, "cars": 30, "pedestrians": 100, "parked_cars": 30,
+DEFAULTS = {"enabled": True, "cars": 30, "pedestrians": 100, "parked_cars": 60,
             "car_speed": 6.0, "ped_speed": 1.3, "seed": 2000,
             "signals": True, "signals_max": SIGNAL_MAX}
 
@@ -1050,6 +1050,47 @@ PARKING_COLUMN_CLEAR_X = 1.5
 PARKING_COLUMN_CLEAR_Z = 6.5
 
 
+# Open lots from the map data have no fences, so their spots keep clear of what runs past or through them.
+PARKING_ROAD_CLEAR = 4.0
+PARKING_TREE_CLEAR = 2.5
+
+
+def _edges_near(blockers, lo, hi, margin):
+    out = []
+    for edges in blockers:
+        if len(edges) == 0:
+            continue
+        xs, zs = edges[:, [0, 2]], edges[:, [1, 3]]
+        if xs.max() >= lo[0] - margin and xs.min() <= hi[0] + margin and zs.max() >= lo[1] - margin \
+                and zs.min() <= hi[1] + margin:
+            out.append(edges)
+    return out
+
+
+# Spots in an open (map) lot: road_edges are (x0, z0, x1, z1) centre lines of every road and path,
+# blockers building outlines as edge arrays, keepouts (x, z, r) trees.
+def open_lot_spots(ring, rng, limit, road_edges=None, blockers=(), keepouts=None):
+    from scene.parked_cars import car_circles
+    ring = np.asarray(ring, float)
+    lo, hi = ring.min(axis=0), ring.max(axis=0)
+    near = _edges_near(blockers, lo, hi, 5.0)
+    roads = road_edges if road_edges is not None and len(road_edges) else None
+    trees = np.asarray(keepouts if keepouts is not None else [], float).reshape(-1, 3)
+    spots = []
+    for x, z in parked_car_spots(ring, None, rng, 10 ** 6):
+        if roads is not None and dist_to_edges(x, z, roads) < PARKING_ROAD_CLEAR:
+            continue
+        if len(trees) and np.any(np.hypot(trees[:, 0] - x, trees[:, 1] - z) < trees[:, 2] + PARKING_TREE_CLEAR):
+            continue
+        if any(circle_hits_rings(cx, cz, r, edges) for cx, cz, r in car_circles(x, z, -math.pi / 2)
+               for edges in near):
+            continue
+        spots.append((x, z))
+        if len(spots) >= limit:
+            break
+    return spots
+
+
 def parked_car_spots(polygon, gates, rng, limit, columns=()):
     poly = np.asarray(polygon, float)
     edges = rings_to_edges([poly])
@@ -1107,6 +1148,22 @@ def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
             columns = ()
         for (x, z) in parked_car_spots(parking["polygon"], parking.get("gates"), rng, budget, columns):
             # Nose along -z, as the lots were laid out.
+            parked.add(x, z, -math.pi / 2, int(rng.integers(8)))
+            budget -= 1
+
+    # Then the open lots from the map, skipping any already laid out above.
+    trees = tree_keepouts(getattr(scene, "plants", None))
+    road_edges = np.array([(*p, *q) for road in data.get("roads", [])
+                           for p, q in zip(road["points"], road["points"][1:])], float).reshape(-1, 4)
+    laid_out = [rings_to_edges([p["polygon"]]) for p in landscape.get("parking", [])]
+    for lot in data.get("parking", []):
+        if budget <= 0:
+            break
+        ring = np.asarray(lot["ring"], float)
+        centre = ring.mean(axis=0)
+        if any(point_in_edges(centre[0], centre[1], edges) for edges in laid_out):
+            continue
+        for (x, z) in open_lot_spots(ring, rng, budget, road_edges, obstacle_edges, trees):
             parked.add(x, z, -math.pi / 2, int(rng.integers(8)))
             budget -= 1
 
