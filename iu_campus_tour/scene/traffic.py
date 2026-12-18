@@ -13,7 +13,10 @@ from scene.traffic_signals import (COMMIT_DIST, SIGNAL_BRAKE, SIGNAL_LOOKAHEAD, 
 
 CAR_KINDS = {"service", "residential", "tertiary", "tertiary_link", "unclassified"}
 PED_KINDS = {"footway", "path", "pedestrian", "cycleway", "track", "service"}
-LANE_WIDTH = {"tertiary": 8.5, "tertiary_link": 5.5, "residential": 6.5, "unclassified": 5.5, "service": 5.5}
+# A car keeps this far (metres) right of the centre line, a quarter of the road's width at most.
+LANE_MAX = 1.6
+# Sideways speed (m/s) when the lane changes: onto a road of another width, or to overtake.
+LANE_SHIFT_RATE = 1.2
 
 ROAD_WIDTH = {"tertiary": 8.5, "tertiary_link": 5.5, "residential": 6.5, "unclassified": 5.5, "service": 5.5,
               "track": 3.5, "cycleway": 3.0, "pedestrian": 4.5, "footway": 2.8, "path": 2.2}
@@ -37,6 +40,36 @@ GHOST_SECONDS = 3.0
 GHOST_MIN_PLAYER_DIST = 30.0
 # Seconds an agent waits behind the player, or a car they left, before turning around.
 PLAYER_GIVE_UP = 8.0
+
+# Overtaking: after OVERTAKE_WAIT seconds behind a car going under half its speed (or a stopped car
+# the player left), a car passes on the left if the oncoming lane is clear for OVERTAKE_CLEAR metres
+# and no junction or light is within OVERTAKE_NO_JUNCTION. It creeps at OVERTAKE_CRAWL while pulling
+# out, and goes back once the passed car is OVERTAKE_RETURN_GAP metres behind its tail.
+OVERTAKE_WAIT = 2.0
+OVERTAKE_CLEAR = 40.0
+OVERTAKE_ABORT = 20.0
+OVERTAKE_NO_JUNCTION = 25.0
+OVERTAKE_ABORT_JUNCTION = 15.0
+OVERTAKE_CRAWL = 2.0
+OVERTAKE_RETURN_GAP = 6.0
+# How far ahead (metres) the pull-out lane must be free of buildings.
+OVERTAKE_SIDE_CHECK = 20.0
+# Player circles at least this big are a car, which may be overtaken; a person on foot is not.
+CAR_CIRCLE_MIN = 0.8
+
+# Junctions without lights: the bigger road goes first, equal roads yield to the right, and a car
+# waiting longer than JUNCTION_MAX_WAIT seconds goes before everyone else.
+ROAD_RANK = {"tertiary": 3, "tertiary_link": 3, "residential": 2, "unclassified": 1, "service": 1}
+JUNCTION_APPROACH = 25.0
+JUNCTION_BOX = 7.0
+JUNCTION_YIELD_RANGE = 20.0
+JUNCTION_MAX_WAIT = 8.0
+# Map junctions closer than this (metres) work as one: a car crossing either holds both.
+JUNCTION_CLUSTER = 10.0
+# A leg counts as "on the right" when its direction and the car's right vector agree this much.
+RIGHT_SIDE_DOT = 0.3
+# Emergency braking (m/s²): a car that can still stop this hard gives way.
+JUNCTION_HARD_BRAKE = 2 * SIGNAL_BRAKE
 PED_CROSSING_SPEEDUP = 1.8
 EXIT_SPEEDUP = 2.0
 
@@ -317,6 +350,24 @@ class Agent:
         self.lane_cut = False
         # While set, (graph, components) that route planning keeps to, e.g. off campus at night.
         self.region = None
+        # (a, b) -> lane offset on that edge; None keeps the spawn lane (pedestrians).
+        self.lane_for = None
+        self.lane_target = lane
+        # The agent being passed, "player" for a car the player drives or left, or None.
+        self.overtaking = None
+        self.slow_behind = 0.0
+        # What _blocked last found ahead ("player", "other" or None) and the agent it was, if any.
+        self.blocked_by = None
+        self._blocker = None
+        self._blocker_forward = math.inf
+        # Set by TrafficSystem each step: distance to a junction's stop line to give way at, or None.
+        self.yield_limit = None
+        # Junctions this car has been let through, and when it first came up to each.
+        self.granted = set()
+        self.held = set()
+        self.arrived = {}
+        # The node this agent came from into node.
+        self.came_from = node
         self._edge_len = 1.0
         self._set_edge(node, nxt)
         self.x, self.z = self._target()
@@ -341,6 +392,8 @@ class Agent:
         self.rphase = self.pphase + (self.phase - self.pphase) * alpha
 
     def _set_edge(self, a, b):
+        if a != self.node:
+            self.came_from = self.node
         self.node, self.nxt = a, b
         dx, dz = b[0] - a[0], b[1] - a[1]
         self._edge_len = max(math.hypot(dx, dz), 1e-6)
@@ -349,6 +402,8 @@ class Agent:
         self.lane_cut = False
         if self.widths is not None:
             self.half_width = 0.5 * self.widths.get((a, b), DEFAULT_PATH_WIDTH)
+        if self.lane_for is not None:
+            self.lane_target = (-1.0 if self.overtaking is not None else 1.0) * self.lane_for(a, b)
 
     def _lateral_point(self, off):
         dx, dz = self._dir
@@ -433,19 +488,42 @@ class Agent:
         self.destination = dest
         self.route = deque(shortest_path(self._planning()[0], self.nxt, dest)[1:])
 
-    def _signal_ahead(self, signals):
+    # (node before it, node, road distance to it) for nxt and the planned nodes after it, while the
+    # distance stays within lookahead.
+    def _upcoming(self, lookahead):
         dist = self._edge_len - self.s
         prev, node = self.node, self.nxt
         upcoming = iter(self.route) if self.exit_dist is None else iter(())
         while True:
+            yield prev, node, dist
+            step = next(upcoming, None)
+            if step is None or dist > lookahead:
+                return
+            dist += math.hypot(step[0] - node[0], step[1] - node[1])
+            prev, node = node, step
+
+    # Road distance to the last node of the planned route that _upcoming reaches.
+    def _known_ahead(self, lookahead):
+        last = 0.0
+        for _prev, _node, dist in self._upcoming(lookahead):
+            last = dist
+        return last
+
+    def _signal_ahead(self, signals):
+        for prev, node, dist in self._upcoming(SIGNAL_LOOKAHEAD):
             signal = signals.get(node)
             if signal is not None:
                 return signal, prev, dist
-            step = next(upcoming, None)
-            if step is None or dist > SIGNAL_LOOKAHEAD:
-                return None
-            dist += math.hypot(step[0] - node[0], step[1] - node[1])
-            prev, node = node, step
+        return None
+
+    # Road distance to the next junction (3+ roads meet) or light along the route, or inf.
+    def _junction_ahead(self, lookahead, signals=None):
+        for _prev, node, dist in self._upcoming(lookahead):
+            if dist > lookahead:
+                break
+            if len(self.graph.get(node, ())) >= 3 or (signals and node in signals):
+                return dist
+        return math.inf
 
     # Distance the car may still cover before a light that tells it to stop, or None.
     def _light_limit(self, signals):
@@ -483,6 +561,7 @@ class Agent:
             self.turn_around()
 
     def turn_around(self):
+        self.overtaking = None
         self.route.clear()
         a, b = self.nxt, self.node
         self.s = max(0.0, self._edge_len - self.s)
@@ -600,10 +679,15 @@ class Agent:
                 self._settle(dt)
                 return
 
+        if self.kind == "car" and cars is None:
+            cars = [o for o in others if o.kind == "car"]
         blocked = self._blocked(others, player)
         if self.kind == "ped" and self.crossing:
             blocked = None
+        self.blocked_by = blocked
         limit = self._light_limit(signals) if self.kind == "car" else None
+        if self.yield_limit is not None:
+            limit = self.yield_limit if limit is None else min(limit, self.yield_limit)
         # Queued behind a light is not stuck, so it never counts towards going ghost.
         self.at_light = limit is not None
         near_player = player_xz is None or \
@@ -629,7 +713,15 @@ class Agent:
         self.ghost = max(0.0, self.ghost - dt)
 
         stopped = blocked == "player" or (blocked == "other" and self.ghost <= 0.0)
+        if self.kind == "car":
+            self._overtake_step(dt, blocked, cars, player, blockers, signals)
+            if stopped and self.overtaking is not None and self._blocker_is_overtaken() \
+                    and self._blocker_forward > self.length + 1.0:
+                # Pulling out from behind the car being passed: creep on while moving over.
+                stopped = False
         want = 0.0 if stopped else self.base_speed
+        if self.overtaking is not None and stopped is False and blocked is not None:
+            want = min(want, OVERTAKE_CRAWL)
         if self.kind == "ped" and self.crossing and want > 0.0:
             want = self.base_speed * PED_CROSSING_SPEEDUP
         if self.exit_dist is not None and want > 0.0:
@@ -643,6 +735,9 @@ class Agent:
             advance = limit
             self.speed = advance / dt if dt > 0.0 else 0.0
         self.s += advance
+        if self.lane != self.lane_target:
+            step = LANE_SHIFT_RATE * dt * min(1.0, max(0.3, self.speed / 3.0))
+            self.lane += max(-step, min(step, self.lane_target - self.lane))
 
         while self.s >= self._edge_len:
             self.s -= self._edge_len
@@ -672,6 +767,112 @@ class Agent:
         self.yaw += yaw_diff * min(1.0, 6.0 * dt)
         self.phase += self.speed * dt * (4.5 if self.kind == "ped" else 0.0)
 
+    # (forward, lateral) of a point from this agent, along its heading; lateral > 0 is to its right.
+    def _local(self, x, z):
+        c, s = math.cos(self.yaw), math.sin(self.yaw)
+        dx, dz = x - self.x, z - self.z
+        return dx * c + dz * s, -dx * s + dz * c
+
+    # A car in the right-hand half of its road: not passing, not squeezed onto the centre line.
+    def _keeps_lane(self):
+        return self.kind == "car" and self.overtaking is None and not self.lane_cut and self.lane > 0.8
+
+    def _road_lane(self):
+        return self.lane_for(self.node, self.nxt) if self.lane_for is not None else abs(self.lane)
+
+    # The slow car (or "player" car) in front worth passing, or None.
+    def _slow_ahead(self, blocked):
+        blocker = self._blocker
+        if blocked == "other" and isinstance(blocker, Agent) and blocker.kind == "car" and not blocker.hidden:
+            if blocker.speed < 0.5 * self.base_speed and not blocker.at_light and blocker.blocked_by is None:
+                return blocker
+        if blocked == "player" and isinstance(blocker, tuple) and blocker[1] >= CAR_CIRCLE_MIN:
+            return "player"
+        return None
+
+    def _blocker_is_overtaken(self):
+        if self.overtaking == "player":
+            return isinstance(self._blocker, tuple)
+        return self._blocker is not None and self._blocker is self.overtaking
+
+    # No other car in the left half of the road within distance ahead.
+    def _oncoming_clear(self, cars, distance):
+        road_lane = self._road_lane()
+        for other in cars:
+            if other is self or other.hidden or other is self.overtaking:
+                continue
+            forward, lateral = self._local(other.x, other.z)
+            from_centre = lateral + self.lane
+            if 0.0 < forward < distance and -(road_lane + 2.0) < from_centre < 0.5:
+                return False
+        return True
+
+    # No other car beside or just ahead in this car's own (right) lane.
+    def _own_lane_clear(self, cars):
+        road_lane = self._road_lane()
+        for other in cars:
+            if other is self or other.hidden:
+                continue
+            forward, lateral = self._local(other.x, other.z)
+            if abs(lateral + self.lane - road_lane) < 1.8 and -(self.length + 2.0) < forward < self.length + 8.0:
+                return False
+        return True
+
+    # The pull-out lane ahead runs clear of buildings.
+    def _side_clear(self, blockers):
+        c, s = math.cos(self.yaw), math.sin(self.yaw)
+        shift = -self._road_lane() - self.lane
+        bx, bz = self.x - s * shift, self.z + c * shift
+        for d in np.arange(0.0, OVERTAKE_SIDE_CHECK + 0.1, 4.0):
+            if _hits(blockers, bx + c * d, bz + s * d):
+                return False
+        return True
+
+    # How far ahead (+) or behind (-) the car being passed is, or None once it is gone.
+    def _overtaken_forward(self, player):
+        if self.overtaking == "player":
+            near = [self._local(px, pz) for px, pz, r in (player or ()) if r >= CAR_CIRCLE_MIN]
+            near = [forward for forward, lateral in near if abs(lateral) < 6.0 and abs(forward) < 30.0]
+            return max(near) if near else None
+        target = self.overtaking
+        return None if target.hidden else self._local(target.x, target.z)[0]
+
+    def _end_overtake(self):
+        self.overtaking = None
+        self.slow_behind = 0.0
+        self.lane_target = self._road_lane()
+
+    def _overtake_step(self, dt, blocked, cars, player, blockers, signals):
+        if self.overtaking is None:
+            target = self._slow_ahead(blocked)
+            if target is None:
+                self.slow_behind = 0.0
+                return
+            self.slow_behind += dt
+            if self.slow_behind < OVERTAKE_WAIT or self.at_light or self.exit_dist is not None \
+                    or self.lane_for is None:
+                return
+            if self._junction_ahead(OVERTAKE_NO_JUNCTION, signals) < OVERTAKE_NO_JUNCTION \
+                    or self._known_ahead(OVERTAKE_NO_JUNCTION) < OVERTAKE_NO_JUNCTION:
+                return
+            if not self._oncoming_clear(cars, OVERTAKE_CLEAR) or not self._side_clear(blockers):
+                return
+            self.overtaking = target
+            self.slow_behind = self.wait = 0.0
+            self.lane_target = -self._road_lane()
+            return
+        forward = self._overtaken_forward(player)
+        if forward is None:
+            self._end_overtake()
+            return
+        passed = forward < -(self.length + OVERTAKE_RETURN_GAP)
+        if passed:
+            if self._own_lane_clear(cars):
+                self._end_overtake()
+        elif not self._oncoming_clear(cars, OVERTAKE_ABORT) or \
+                self._junction_ahead(OVERTAKE_ABORT_JUNCTION, signals) < OVERTAKE_ABORT_JUNCTION:
+            self._end_overtake()
+
     # Turns back if the way behind is clear; either way the wait starts over.
     def _try_u_turn(self, others, player):
         if self._blocked(others, player, self.yaw + math.pi) is None:
@@ -682,30 +883,44 @@ class Agent:
     def _blocked(self, others, player, heading=None):
         gap = 5.0 + self.speed * 0.8 if self.kind == "car" else 1.8
         half_w = 1.25 if self.kind == "car" else 0.55
-        yaw = self.yaw if heading is None else heading
+        # Along the road, not the body: mid-turn the body still points across the other lane.
+        yaw = (self._heading if self.kind == "car" else self.yaw) if heading is None else heading
         c, s = math.cos(yaw), math.sin(yaw)
+        record = heading is None
+        if record:
+            self._blocker, self._blocker_forward = None, math.inf
         for (px, pz, r) in (player or ()):
             dx, dz = px - self.x, pz - self.z
             forward, lateral = dx * c + dz * s, -dx * s + dz * c
             if 0.0 < forward < gap + r + self.length / 2 and abs(lateral) < half_w + r:
+                if record:
+                    self._blocker = ("player", r)
+                    self._blocker_forward = forward
                 return "player"
         circles = []
         x, z, base = self.x, self.z, gap + self.length / 2 + half_w
         if isinstance(others, Crowd):
             others = [others[i] for i in others.grid.query(x, z, base + others.max_reach)]
+        keeps_lane = self._keeps_lane()
         for other in others:
             if other is self:
+                continue
+            # Oncoming cars that keep to their own lane pass by, even where the road bends.
+            if keeps_lane and other.kind == "car" and other._keeps_lane() \
+                    and math.cos(other._heading - self._heading) < -0.5:
                 continue
             other_extent = other.length / 2 if other.length > other.radius else other.radius
             reach = base + other.radius + other_extent
             dx, dz = other.x - x, other.z - z
             if dx > reach or -dx > reach or dz > reach or -dz > reach:
                 continue
-            circles.extend(other.circles())
-        for (px, pz, r) in circles:
+            circles.extend((circle, other) for circle in other.circles())
+        for (px, pz, r), other in circles:
             dx, dz = px - self.x, pz - self.z
             forward, lateral = dx * c + dz * s, -dx * s + dz * c
             if 0.0 < forward < gap + r + self.length / 2 and abs(lateral) < half_w + r:
+                if record:
+                    self._blocker, self._blocker_forward = other, forward
                 return "other"
         return None
 
@@ -754,6 +969,12 @@ class TrafficSystem:
         self._acc = 0.0
         self.alpha = 1.0
         self.steps = 0
+        self.time = 0.0
+        self.kind_of = {}
+        # node -> {leg node: road rank} for junctions without lights; built on the first step.
+        self._junctions = None
+        # node -> other junction nodes within JUNCTION_CLUSTER of it.
+        self._nearby = {}
 
     def _has_campus(self):
         return self.campus_edges is not None and len(self.campus_edges) > 0
@@ -950,7 +1171,146 @@ class TrafficSystem:
             if not agent.hidden:
                 agent.interpolate(self.alpha)
 
+    def _junction_map(self):
+        if self._junctions is None:
+            graph = next((a.graph for a in self.cars), {})
+            self._junctions = {
+                node: {leg: ROAD_RANK.get(self.kind_of.get((node, leg)), 1) for leg in legs}
+                for node, legs in graph.items() if len(legs) >= 3 and node not in self.signal_at}
+            nodes = list(self._junctions)
+            self._nearby = {a: [b for b in nodes if b != a and math.hypot(a[0] - b[0], a[1] - b[1])
+                                < JUNCTION_CLUSTER] for a in nodes}
+        return self._junctions
+
+    # Gives way at junctions without lights: sets each car's yield_limit (stop-line distance) or None.
+    def _yield_pass(self):
+        junctions = self._junction_map()
+        cars = [a for a in self.cars if not a.hidden]
+        for car in cars:
+            car.yield_limit = None
+        if not junctions:
+            return
+        approaching, occupants = defaultdict(list), defaultdict(list)
+        for car in cars:
+            ahead = {}
+            for prev, node, dist in car._upcoming(JUNCTION_APPROACH):
+                if dist > JUNCTION_APPROACH or node in self.signal_at:
+                    break
+                if node in junctions and node not in ahead:
+                    ahead[node] = (prev, dist)
+            # Through once it is past the box or has turned off before it.
+            car.granted = {node for node in car.granted
+                           if node in ahead or (car.node == node and car.s < JUNCTION_BOX)}
+            car.arrived = {node: car.arrived.get(node, self.time) for node in ahead}
+            car.held &= set(ahead)
+            for node in car.granted:
+                occupants[node].append(car)
+            for node, (prev, dist) in ahead.items():
+                if node not in car.granted:
+                    approaching[node].append((car, prev, dist))
+        for node, entries in approaching.items():
+            holding = occupants[node] + [car for near in self._nearby.get(node, ()) for car in occupants[near]]
+            self._give_way(node, junctions[node], entries, holding)
+
+    # (leg it comes in from, leg it leaves by or None) for a car crossing node.
+    @staticmethod
+    def _movement(car, node, came_in):
+        if car.node == node:
+            return car.came_from, car.nxt
+        route = list(car.route)
+        if car.nxt == node:
+            return came_in, route[0] if route else None
+        if node in route:
+            i = route.index(node)
+            return came_in, route[i + 1] if i + 1 < len(route) else None
+        return came_in, None
+
+    @staticmethod
+    def _conflict(a, b):
+        (a_in, a_out), (b_in, b_out) = a, b
+        if a_in == b_in:
+            return False
+        # Straight through in opposite directions: they pass each other.
+        return not (a_out is not None and b_out is not None and a_out == b_in and b_out == a_in)
+
+    def _yields(self, node, legs, mine, theirs, waited_mine, waited_theirs):
+        if waited_theirs > JUNCTION_MAX_WAIT >= waited_mine:
+            return True
+        if waited_mine > JUNCTION_MAX_WAIT:
+            return False
+        rank_mine, rank_theirs = legs.get(mine[0], 1), legs.get(theirs[0], 1)
+        if rank_theirs != rank_mine:
+            return rank_theirs > rank_mine
+        hx, hz = node[0] - mine[0][0], node[1] - mine[0][1]
+        length = math.hypot(hx, hz) or 1.0
+        right = (-hz / length, hx / length)
+        ux, uz = theirs[0][0] - node[0], theirs[0][1] - node[1]
+        ulength = math.hypot(ux, uz) or 1.0
+        return (ux * right[0] + uz * right[1]) / ulength > RIGHT_SIDE_DOT
+
+    def _give_way(self, node, legs, entries, occupants):
+        moves = {id(car): self._movement(car, node, car.came_from if car.node == node else prev)
+                 for car, prev, _dist in entries}
+        for car in occupants:
+            moves[id(car)] = self._movement(car, node, car.came_from if car.node == node else None)
+        # Only the front car of each leg asks; the ones behind queue up behind it.
+        front = {}
+        for car, prev, dist in sorted(entries, key=lambda e: e[2]):
+            front.setdefault(prev, (car, prev, dist))
+        waiting = [entry for entry in entries if front.get(entry[1]) is not entry]
+        contenders = list(front.values())
+        granted = list(occupants)
+
+        def waited(car):
+            return self.time - car.arrived.get(node, self.time)
+
+        def free(car):
+            # A car stuck in the box must not hold the others for ever.
+            if waited(car) > 2 * JUNCTION_MAX_WAIT:
+                return True
+            return not any(self._conflict(moves[id(car)], moves[id(o)]) for o in granted)
+
+        def blocked_by_priority(car):
+            for other, _prev, other_dist in contenders:
+                if other is car or other_dist > JUNCTION_YIELD_RANGE or other in granted:
+                    continue
+                if not self._conflict(moves[id(car)], moves[id(other)]):
+                    continue
+                if self._yields(node, legs, moves[id(car)], moves[id(other)], waited(car), waited(other)):
+                    return True
+            return False
+
+        def stop(car, dist):
+            car.held.add(node)
+            limit = max(0.0, dist - STOP_BACK)
+            car.yield_limit = limit if car.yield_limit is None else min(car.yield_limit, limit)
+
+        undecided = []
+        for car, prev, dist in sorted(contenders, key=lambda e: e[2]):
+            to_line = dist - STOP_BACK
+            # Too close to stop before the line: it goes, and the others wait for it.
+            # Once held at the line it stays able to stop there: the limit clamps its advance.
+            committed = node not in car.held and to_line < min(COMMIT_DIST, car.speed ** 2 / (2.0 * JUNCTION_HARD_BRAKE))
+            if committed or (free(car) and not blocked_by_priority(car)):
+                car.granted.add(node)
+                granted.append(car)
+            else:
+                undecided.append((car, dist))
+        if undecided and not granted:
+            # Everyone gives way to someone: the one waiting longest goes.
+            car, dist = max(undecided, key=lambda e: waited(e[0]))
+            car.granted.add(node)
+            granted.append(car)
+            undecided.remove((car, dist))
+        for car, dist in undecided:
+            stop(car, dist)
+        for car, _prev, dist in waiting:
+            if node not in car.granted and not free(car):
+                stop(car, dist)
+
     def _step(self, dt, player_xz, player_circles=None):
+        self.time += dt
+        self._yield_pass()
         for signal in self.signals:
             signal.update(dt)
         self._update_arrivals(dt, player_xz)
@@ -1047,12 +1407,16 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
                 k1, k2 = _key(p), _key(q)
                 kind_of[(k1, k2)] = kind_of[(k2, k1)] = road["kind"]
 
+    width_of = {**ROAD_WIDTH, **{k: float(v) for k, v in (road_widths or {}).items()}}
+
     def car_lane(a, b):
-        return min(1.6, LANE_WIDTH.get(kind_of.get((a, b), "service"), 5.5) * 0.25)
+        return min(LANE_MAX, 0.25 * width_of.get(kind_of.get((a, b), "service"), ROAD_WIDTH["service"]))
 
     ped_graph = usable_graph(roads, PED_KINDS, blockers, bounds)
     cars = _spawn("car", car_graph, int(cfg["cars"]), rng, 14.0, avoid, cfg["car_speed"], car_lane,
                   1.0, 4.2, 1.5, 8)
+    for car in cars:
+        car.lane_for = car_lane
     peds = _spawn("ped", ped_graph, int(cfg["pedestrians"]), rng, 2.5, avoid, cfg["ped_speed"],
                   lambda a, b: 0.5, 0.3, 0.0, 1.8, 6)
     widths = edge_widths(roads, PED_KINDS, road_widths)
@@ -1062,6 +1426,7 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
     signals = place_signals(car_graph, kind_of, int(cfg["signals_max"]), rng) if cfg["signals"] else []
     system = TrafficSystem(cars + peds, blockers, trees, signals=signals)
     system.kind_of = kind_of
+    system._junctions = None
     return system
 
 

@@ -119,9 +119,13 @@ def test_blocked_precheck_matches_full_check():
     def full(self):
         gap = 5.0 + self.speed * 0.8 if self.kind == "car" else 1.8
         half_w = 1.25 if self.kind == "car" else 0.55
-        c, s = np.cos(self.yaw), np.sin(self.yaw)
+        yaw = self._heading if self.kind == "car" else self.yaw
+        c, s = np.cos(yaw), np.sin(yaw)
         for o in agents:
             if o is self:
+                continue
+            if self._keeps_lane() and o.kind == "car" and o._keeps_lane() \
+                    and np.cos(o._heading - self._heading) < -0.5:
                 continue
             for px, pz, r in o.circles():
                 dx, dz = px - self.x, pz - self.z
