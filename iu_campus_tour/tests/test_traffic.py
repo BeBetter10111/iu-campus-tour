@@ -421,3 +421,51 @@ def test_a_taken_traffic_car_comes_back_through_a_gate():
             break
     assert not car.hidden
     assert math.hypot(car.x - GATE[0], car.z - GATE[1]) < 2.0
+
+
+def test_agents_never_pass_through_the_player():
+    ts = T.build_traffic(STRAIGHT, [], {"cars": 0, "pedestrians": 1, "signals": False}, seed=5)
+    ped = ts.agents[0]
+    c, s = math.cos(ped.yaw), math.sin(ped.yaw)
+    player = (ped.x + c * 3.0, ped.z + s * 3.0)
+    circles = [(*player, T.PLAYER_CIRCLE_RADIUS)]
+    heading = ped.yaw
+    for _ in range(int((T.PLAYER_GIVE_UP + 4.0) / 0.05)):
+        ts.update(0.05, player, circles)
+        assert math.hypot(ped.x - player[0], ped.z - player[1]) > ped.radius + T.PLAYER_CIRCLE_RADIUS
+        assert ped.ghost == 0.0
+    turned = math.cos(ped.yaw - heading) < -0.5
+    away = (ped.x - player[0]) * c + (ped.z - player[1]) * s < -3.0
+    assert turned and away
+
+
+def _head_on_pair():
+    graph = T.usable_graph(STRAIGHT, T.PED_KINDS, [])
+    rng = np.random.default_rng(0)
+    a = T.Agent("ped", graph, rng, (0.0, 0.0), (100.0, 0.0), 1.3, 0.0, 0.3, 0.0, 1.8, 0)
+    b = T.Agent("ped", graph, rng, (100.0, 0.0), (0.0, 0.0), 1.3, 0.0, 0.3, 0.0, 1.8, 0)
+    a.s, b.s = 49.0, 49.0
+    for agent in (a, b):
+        agent.x, agent.z = agent._target()
+        agent.snap()
+    return T.TrafficSystem([a, b], []), a, b
+
+
+def test_stuck_agents_near_the_player_u_turn_instead_of_ghosting():
+    ts, a, b = _head_on_pair()
+    headings = (a.yaw, b.yaw)
+    player = (50.0, 10.0)
+    for _ in range(int(10.0 / 0.05)):
+        ts.update(0.05, player)
+        assert a.ghost == 0.0 and b.ghost == 0.0
+        assert math.hypot(a.x - b.x, a.z - b.z) > a.radius + b.radius
+    assert math.cos(a.yaw - headings[0]) < -0.5 or math.cos(b.yaw - headings[1]) < -0.5
+
+
+def test_stuck_agents_far_from_the_player_still_ghost():
+    ts, a, b = _head_on_pair()
+    ghosted = False
+    for _ in range(int((T.BLOCKED_GIVE_UP + 1.0) / 0.05)):
+        ts.update(0.05, (500.0, 500.0))
+        ghosted = ghosted or a.ghost > 0.0 or b.ghost > 0.0
+    assert ghosted

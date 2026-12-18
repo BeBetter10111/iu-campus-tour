@@ -131,7 +131,7 @@ def test_blocked_precheck_matches_full_check():
         return False
 
     for a in agents:
-        assert a._blocked(agents, None) == full(a)
+        assert (a._blocked(agents, None) == "other") == full(a)
 
 
 def test_blockers_bbox_filter_keeps_point_tests_exact():

@@ -33,6 +33,10 @@ WALL_CLEARANCE = 0.5
 
 BLOCKED_GIVE_UP = 5.0
 GHOST_SECONDS = 3.0
+# Closer than this (metres) to the player, a stuck agent turns around instead of ghosting through.
+GHOST_MIN_PLAYER_DIST = 30.0
+# Seconds an agent waits behind the player, or a car they left, before turning around.
+PLAYER_GIVE_UP = 8.0
 PED_CROSSING_SPEEDUP = 1.8
 EXIT_SPEEDUP = 2.0
 
@@ -581,8 +585,9 @@ class Agent:
         diff = self.dodge_target - self.dodge
         self.dodge += max(-step, min(step, diff))
 
-    # player: (x, z, r) circles the player takes up (a person, or the car they drive).
-    def update(self, dt, others, player, blockers, trees=None, cars=None, signals=None):
+    # player: (x, z, r) circles the player takes up (a person, or the car they drive);
+    # player_xz: where the player is, to keep ghosting out of their sight.
+    def update(self, dt, others, player, blockers, trees=None, cars=None, signals=None, player_xz=None):
         if self.kind == "ped":
             if cars is None:
                 cars = [o for o in others if o.kind == "car"]
@@ -597,20 +602,34 @@ class Agent:
 
         blocked = self._blocked(others, player)
         if self.kind == "ped" and self.crossing:
-            blocked = False
+            blocked = None
         limit = self._light_limit(signals) if self.kind == "car" else None
         # Queued behind a light is not stuck, so it never counts towards going ghost.
         self.at_light = limit is not None
-        if blocked and self.ghost <= 0.0:
+        near_player = player_xz is None or \
+            math.hypot(self.x - player_xz[0], self.z - player_xz[1]) < GHOST_MIN_PLAYER_DIST
+        if near_player:
+            self.ghost = 0.0
+        if blocked == "player":
+            # Nobody passes through the player; after a long wait, go another way.
+            if not self.at_light:
+                self.wait += dt
+            if self.wait > PLAYER_GIVE_UP:
+                self._try_u_turn(others, player)
+        elif blocked == "other" and self.ghost <= 0.0:
             if not self.at_light:
                 self.wait += dt
             if self.wait > BLOCKED_GIVE_UP:
-                self.ghost, self.wait = GHOST_SECONDS, 0.0
+                if near_player:
+                    self._try_u_turn(others, player)
+                else:
+                    self.ghost, self.wait = GHOST_SECONDS, 0.0
         else:
             self.wait = 0.0
         self.ghost = max(0.0, self.ghost - dt)
 
-        want = 0.0 if (blocked and self.ghost <= 0.0) else self.base_speed
+        stopped = blocked == "player" or (blocked == "other" and self.ghost <= 0.0)
+        want = 0.0 if stopped else self.base_speed
         if self.kind == "ped" and self.crossing and want > 0.0:
             want = self.base_speed * PED_CROSSING_SPEEDUP
         if self.exit_dist is not None and want > 0.0:
@@ -653,11 +672,24 @@ class Agent:
         self.yaw += yaw_diff * min(1.0, 6.0 * dt)
         self.phase += self.speed * dt * (4.5 if self.kind == "ped" else 0.0)
 
-    def _blocked(self, others, player):
+    # Turns back if the way behind is clear; either way the wait starts over.
+    def _try_u_turn(self, others, player):
+        if self._blocked(others, player, self.yaw + math.pi) is None:
+            self.turn_around()
+        self.wait = 0.0
+
+    # What stands just ahead along heading (default the current yaw): "player", "other" or None.
+    def _blocked(self, others, player, heading=None):
         gap = 5.0 + self.speed * 0.8 if self.kind == "car" else 1.8
         half_w = 1.25 if self.kind == "car" else 0.55
-        c, s = math.cos(self.yaw), math.sin(self.yaw)
-        circles = list(player) if player is not None else []
+        yaw = self.yaw if heading is None else heading
+        c, s = math.cos(yaw), math.sin(yaw)
+        for (px, pz, r) in (player or ()):
+            dx, dz = px - self.x, pz - self.z
+            forward, lateral = dx * c + dz * s, -dx * s + dz * c
+            if 0.0 < forward < gap + r + self.length / 2 and abs(lateral) < half_w + r:
+                return "player"
+        circles = []
         x, z, base = self.x, self.z, gap + self.length / 2 + half_w
         if isinstance(others, Crowd):
             others = [others[i] for i in others.grid.query(x, z, base + others.max_reach)]
@@ -674,8 +706,8 @@ class Agent:
             dx, dz = px - self.x, pz - self.z
             forward, lateral = dx * c + dz * s, -dx * s + dz * c
             if 0.0 < forward < gap + r + self.length / 2 and abs(lateral) < half_w + r:
-                return True
-        return False
+                return "other"
+        return None
 
     def pose(self):
         if self.kind == "ped":
@@ -925,7 +957,8 @@ class TrafficSystem:
         if not (self.closed or self.closing):
             crowd = Crowd([a for a in self.agents if not a.hidden])
             for i, agent in enumerate(crowd):
-                agent.update(dt, crowd, player_circles, self.blockers, self.trees, crowd.cars, self.signal_at)
+                agent.update(dt, crowd, player_circles, self.blockers, self.trees, crowd.cars, self.signal_at,
+                             player_xz)
                 crowd.moved(i)
             return
         if self._closed_blockers is None:
@@ -933,7 +966,8 @@ class TrafficSystem:
         crowd = Crowd([a for a in self.agents if not a.hidden])
         for i, agent in enumerate(crowd):
             if agent.exit_dist is not None:
-                agent.update(dt, crowd, player_circles, self.blockers, self.trees, crowd.cars, self.signal_at)
+                agent.update(dt, crowd, player_circles, self.blockers, self.trees, crowd.cars, self.signal_at,
+                             player_xz)
                 crowd.moved(i)
                 if not self._inside(agent):
                     agent.exit_dist = None
@@ -944,7 +978,7 @@ class TrafficSystem:
             clips = agent.nxt in outside and agent.nxt not in sub.get(agent.node, {})
             before = dict(agent.__dict__)
             agent.update(dt, crowd, player_circles, self.blockers if clips else self._closed_blockers, self.trees,
-                         crowd.cars, self.signal_at)
+                         crowd.cars, self.signal_at, player_xz)
             # One already walking out may cut back over the line at a corner; only stop those heading in.
             if self._inside(agent) and agent.nxt not in outside:
                 agent.__dict__.update(before)
