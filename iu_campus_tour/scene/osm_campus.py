@@ -44,7 +44,8 @@ ROAD_LOOKS = {"tertiary": _MARKED, "residential": _MARKED, "unclassified": _MARK
 ROAD_STYLE = {kind: (ROAD_LOOKS[kind][0], width, ROAD_LOOKS[kind][3], ROAD_LOOKS[kind][1], ROAD_LOOKS[kind][2])
               for kind, width in ROAD_WIDTHS.items()}
 VEHICLE_KINDS = {"tertiary", "tertiary_link", "residential", "unclassified", "service"}
-GATE_KINDS = VEHICLE_KINDS
+# Every road or footpath crossing the boundary is a gate; bus platforms are not paths.
+GATE_KINDS = set(ROAD_WIDTHS) - {"platform"}
 
 PARKING_Y = 0.026
 ASPHALT_AREA_Y = 0.028

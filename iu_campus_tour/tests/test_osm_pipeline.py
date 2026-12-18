@@ -312,6 +312,20 @@ def test_fence_gate_gap_and_collision_boxes():
     assert (v[:, 1].max() <= FENCE_HEIGHT + 1e-6)
     _, boxes2, rep2 = fence_for_polygon(ring, gates=[{"at": [100, 100], "width": 4.0}])
     assert rep2[0]["ok"] is False
+def test_footpaths_crossing_the_boundary_get_gates():
+    from graphics.fence import gates_from_roads, perimeter_fence
+    from scene.osm_campus import GATE_KINDS, ROAD_STYLE
+    assert {"footway", "path", "pedestrian", "cycleway", "track"} <= GATE_KINDS
+    ring = [(0, 0), (40, 0), (40, 40), (0, 40)]
+    roads = [{"kind": "footway", "points": [[10, -5], [10, 5]]},
+             {"kind": "service", "points": [[30, -5], [30, 5]]}]
+    gates = gates_from_roads(ring, roads, ROAD_STYLE, kinds=GATE_KINDS)
+    assert len(gates) == 2
+    _, shapes, rep = perimeter_fence(ring, gates)
+    assert all(r["ok"] for r in rep)
+    w = CollisionWorld([types.SimpleNamespace(collidable=False, collider_shapes=shapes)]); y = config.EYE_HEIGHT
+    # Open at the footway, fenced between the two gates.
+    assert not w.collides(np.array([10.0, y, 0.0])) and w.collides(np.array([20.0, y, 0.0]))
 def test_lift_shifts_geometry_and_adds_plinth():
     from graphics.extrude import extrude_arrays
     lift, H = 0.9, 25.2
