@@ -1040,19 +1040,30 @@ def roof_columns(polygon, spacing):
             for cz in np.linspace(lo[1] + 0.8, hi[1] - 0.8, nz)]
 
 
+# Parking spot spacing (metres): side to side within a row, and centre to centre between rows.
+# The row pitch leaves a ~6.3 m aisle between 4.2 m cars parked nose to nose, room to drive out.
+PARKING_STALL_WIDTH = 3.2
+PARKING_ROW_PITCH = 10.5
+# No spot within this side-to-side distance of a roof column if the column is less than
+# PARKING_COLUMN_CLEAR_Z ahead or behind: 2.1 m half car + 0.14 m column + ~4.2 m to pull out.
+PARKING_COLUMN_CLEAR_X = 1.5
+PARKING_COLUMN_CLEAR_Z = 6.5
+
+
 def parked_car_spots(polygon, gates, rng, limit, columns=()):
     poly = np.asarray(polygon, float)
     edges = rings_to_edges([poly])
     lo, hi = poly.min(axis=0), poly.max(axis=0)
     gate_points = [np.array(g["at"], float) for g in (gates or [])]
     spots = []
-    for x in np.arange(lo[0] + 3.0, hi[0] - 2.0, 3.2):
-        for z in np.arange(lo[1] + 4.0, hi[1] - 3.0, 6.5):
+    for x in np.arange(lo[0] + 3.0, hi[0] - 2.0, PARKING_STALL_WIDTH):
+        for z in np.arange(lo[1] + 4.0, hi[1] - 3.0, PARKING_ROW_PITCH):
             if not point_in_edges(x, z, edges) or dist_to_edges(x, z, edges) < 3.2:
                 continue
             if any(np.hypot(x - g[0], z - g[1]) < 6.0 for g in gate_points):
                 continue
-            if any(abs(cx - x) < 1.5 and abs(cz - z) < 2.8 for cx, cz in columns):
+            if any(abs(cx - x) < PARKING_COLUMN_CLEAR_X and abs(cz - z) < PARKING_COLUMN_CLEAR_Z
+                   for cx, cz in columns):
                 continue
             if rng.random() < 0.35:
                 continue

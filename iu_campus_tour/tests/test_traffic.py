@@ -128,9 +128,21 @@ def test_roofed_parking_avoids_columns_and_bounds():
     poly = [(0, 0), (40, 0), (40, 30), (0, 30)]
     cols = T.roof_columns(poly, 8.0)
     spots = T.parked_car_spots(poly, [], np.random.default_rng(2), 50, cols)
-    assert spots and all(not (abs(cx - x) < 1.5 and abs(cz - z) < 2.8) for x, z in spots for cx, cz in cols)
+    assert spots and all(not (abs(cx - x) < T.PARKING_COLUMN_CLEAR_X and abs(cz - z) < T.PARKING_COLUMN_CLEAR_Z)
+                         for x, z in spots for cx, cz in cols)
     g = T.usable_graph(ROADS, T.CAR_KINDS, [], bounds=(-5, -5, 50, 50))
     assert all(p[0] <= 50 for p in g)
+
+
+def test_parking_rows_leave_room_to_drive_out():
+    from scene.parked_cars import CAR_CIRCLE_OFFSET, CAR_CIRCLE_RADIUS
+    poly = [(0, 0), (60, 0), (60, 60), (0, 60)]
+    spots = T.parked_car_spots(poly, [], np.random.default_rng(3), 500)
+    same_column = [(a, b) for a in spots for b in spots if a < b and abs(a[0] - b[0]) < 0.1]
+    assert same_column
+    for (_x, za), (_x2, zb) in same_column:
+        assert abs(za - zb) >= T.PARKING_ROW_PITCH - 1e-6
+        assert abs(za - zb) - 2 * (CAR_CIRCLE_OFFSET + CAR_CIRCLE_RADIUS) >= 6.0
 
 
 STRAIGHT = [{"kind": "service", "points": [[0, 0], [100, 0], [200, 0]]}]
