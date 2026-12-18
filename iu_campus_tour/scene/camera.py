@@ -83,11 +83,16 @@ PROBE_RADIUS = 0.2
 # its own position, yaw and pitch, so movement and the mouse work as in first person.
 class ThirdPersonCamera:
 
-    def __init__(self, target, collision=None, ground_at=None):
+    def __init__(self, target, collision=None, ground_at=None, shoulder=None, pivot_drop=None,
+                 distance=None, min_distance=None, max_distance=None):
         self.target = target
         self.collision = collision
         self.ground_at = ground_at or (lambda x, z: 0.0)
-        self.distance = config.TP_DISTANCE
+        self.shoulder = config.TP_SHOULDER_OFFSET if shoulder is None else shoulder
+        self.pivot_drop = config.TP_PIVOT_DROP if pivot_drop is None else pivot_drop
+        self.distance = config.TP_DISTANCE if distance is None else distance
+        self.min_distance = config.TP_MIN_DISTANCE if min_distance is None else min_distance
+        self.max_distance = config.TP_MAX_DISTANCE if max_distance is None else max_distance
         self.boom = self.distance
         self.position = np.array(target.position, dtype=np.float32)
         self.front = target.front
@@ -98,7 +103,7 @@ class ThirdPersonCamera:
 
     def zoom(self, steps):
         self.distance = float(np.clip(self.distance + steps * config.TP_ZOOM_STEP,
-                                      config.TP_MIN_DISTANCE, config.TP_MAX_DISTANCE))
+                                      self.min_distance, self.max_distance))
 
     def snap(self):
         self.boom = self.distance
@@ -108,8 +113,8 @@ class ThirdPersonCamera:
         target = self.target
         self.front = target.front
         eye = np.asarray(target.position, dtype=np.float32)
-        pivot = eye + target.right * config.TP_SHOULDER_OFFSET
-        pivot[1] -= config.TP_PIVOT_DROP
+        pivot = eye + target.right * self.shoulder
+        pivot[1] -= self.pivot_drop
         # Probe from the eye so the shoulder offset can't poke through a wall beside the player.
         wanted = pivot - self.front * self.distance
         direction = wanted - eye

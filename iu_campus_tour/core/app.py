@@ -4,6 +4,7 @@ import pygame
 
 import config
 from core.audio import Audio
+from core.driving import CarDriver
 from core.hud import compass_text
 from core.hud_renderer import HudRenderer
 from core.modes import Mode
@@ -18,19 +19,26 @@ from scene.camera import FirstPersonCamera, ThirdPersonCamera
 from scene.campus import build_campus
 from scene.collision import CollisionWorld
 from scene.minimap import campus_minimap
+from scene.parked_cars import distance_to_car
 from scene.light import DirectionalLight
 from scene.places import load_places
 from scene.skybox import Skybox
 from scene.surface import nearest_car_distance, surface_at
+from scene.traffic import PLAYER_CIRCLE_RADIUS
 from scene.weather import Weather
 
 TOUR_SPEED_STEP = 0.5
 # Footsteps crunch once snow covers the ground at least this much.
 SNOW_STEPS = 0.5
+# Driving faster than this (m/s) plays the engine sound as if a car were right here.
+ENGINE_SOUND_SPEED = 0.5
+# Hitting something faster than this (m/s) makes a thud.
+BUMP_SOUND_SPEED = 2.0
 
 
 class App:
     audio = None
+    driver = None
     menu_page = "main"
 
     def __init__(self):
@@ -71,12 +79,23 @@ class App:
         self.view_camera = ThirdPersonCamera(self.camera, self.collision, ground_at)
         self.avatar = scene.add_entity(Avatar(self.camera, self.player))
         self.third_person = False
+        self.ground_at = ground_at
+        # The car the player drives, or None while on foot.
+        self.driver = None
+        self.car_camera = ThirdPersonCamera(self.camera, self.collision, ground_at, shoulder=0.0,
+                                            pivot_drop=-config.CAR_CHASE_HEIGHT,
+                                            distance=config.CAR_CHASE_DISTANCE,
+                                            min_distance=config.CAR_CHASE_MIN_DISTANCE,
+                                            max_distance=config.CAR_CHASE_MAX_DISTANCE)
 
         places = load_places(config.DATA_DIR / "places.json")
         self.tour = TourSession(scene, places, height_fn=ground_at, clear_fn=self.player.spot_is_clear)
 
     def set_mode(self, new_mode):
         old_mode, self.mode = self.mode, new_mode
+        resume_free = old_mode == Mode.MENU and self._last_active_mode == Mode.FREE
+        if self.driver is not None and new_mode != Mode.MENU and not (new_mode == Mode.FREE and resume_free):
+            self._leave_car(force=True)
 
         if new_mode == Mode.MENU:
             self.menu_page = "main"
@@ -90,7 +109,7 @@ class App:
             if old_mode == Mode.MENU and not resume:
                 self.player.respawn()
                 self.hud.show_help()
-            else:
+            elif self.driver is None:
                 self.player.land()
 
         elif new_mode == Mode.TOUR:
@@ -143,8 +162,8 @@ class App:
                 self._on_key_down(event.key)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button in (1, 3):
                 self._on_click(event.pos, event.button)
-            elif event.type == pygame.MOUSEWHEEL and self._third_person_view:
-                self.view_camera.zoom(-event.y)
+            elif event.type == pygame.MOUSEWHEEL and self._chase_view is not None:
+                self._chase_view.zoom(-event.y)
 
     def _on_click(self, pos, button=1):
         if self.mode == Mode.MENU and self.menu_page == "settings":
@@ -241,6 +260,15 @@ class App:
 
     def _free_key(self, key):
         player = self.player
+        if key == pygame.K_f:
+            if self.driver is None:
+                self._enter_car()
+            else:
+                self._leave_car()
+            return
+        if self.driver is not None:
+            self._driving_key(key)
+            return
         if key == pygame.K_SPACE and player.try_jump():
             self._sfx("jump")
 
@@ -266,9 +294,104 @@ class App:
                 self.view_camera.snap()
             self._toast("View: third person (wheel to zoom)" if self.third_person else "View: first person")
 
+    def _driving_key(self, key):
+        if key == pygame.K_TAB:
+            self._set_mouse_capture(not self.mouse_captured)
+            self._toast("Mouse: camera control" if self.mouse_captured
+                        else "Mouse released (TAB or click to resume)")
+        elif key == pygame.K_v:
+            self.driver.seat_view = not self.driver.seat_view
+            if not self.driver.seat_view:
+                self.driver.seat_camera(self.camera)
+                self.car_camera.snap()
+            self._toast("View: driver's seat" if self.driver.seat_view else "View: chase (wheel to zoom)")
+        elif key == pygame.K_h:
+            self.hud.toggle_help()
+        elif key == pygame.K_r:
+            self._leave_car(force=True)
+            self.player.respawn()
+            self._toast("Returned to spawn point")
+
+    # Nearest car within reach of the player: ("parked", car), ("traffic", agent) or None.
+    def _car_in_reach(self):
+        x, z = float(self.camera.position[0]), float(self.camera.position[2])
+        reach = config.CAR_ENTER_REACH
+        best, best_dist = None, math.inf
+        parked = getattr(self.scene, "parked_cars", None)
+        if parked is not None:
+            car = parked.nearest(x, z, reach)
+            if car is not None:
+                best, best_dist = ("parked", car), distance_to_car(x, z, car.x, car.z, car.yaw)
+        traffic = getattr(self.scene, "traffic", None)
+        for agent in (traffic.agents if traffic is not None else ()):
+            if agent.kind != "car" or agent.hidden:
+                continue
+            dist = distance_to_car(x, z, agent.x, agent.z, agent.yaw)
+            if dist <= reach and dist < best_dist:
+                best, best_dist = ("traffic", agent), dist
+        return best
+
+    def _enter_car(self):
+        parked = getattr(self.scene, "parked_cars", None)
+        found = self._car_in_reach() if parked is not None else None
+        if found is None:
+            self._toast("No car close enough: walk up to one and press F")
+            return
+        kind, car = found
+        if kind == "traffic":
+            self.scene.traffic.take(car)
+            car = parked.add(car.x, car.z, car.yaw, car.variant)
+        parked.take(car)
+        self.camera.fly_mode = False
+        self.player.jump_velocity = 0.0
+        self.driver = CarDriver(car.x, car.z, car.yaw, self.ground_at)
+        self.driver.seat_camera(self.camera)
+        self.car_camera.snap()
+        self._toast("Driving: W/S speed, A/D steer, SPACE brake, V view, F get out")
+
+    # force: leave even with nowhere free to stand (the caller then moves the player). False if refused.
+    def _leave_car(self, force=False):
+        driver, parked = self.driver, self.scene.parked_cars
+        spot = driver.exit_spot(self.player.spot_is_clear, self.scene.circles())
+        if spot is None and not force:
+            self._toast("No room to get out here")
+            return False
+        parked.set_driven_visible(True)
+        parked.park()
+        self.driver = None
+        if spot is not None:
+            self.camera.position[0], self.camera.position[2] = spot
+            self.camera.pitch = 0.0
+            self.camera._update_vectors()
+            self.player.snap_to_ground()
+            if self.third_person:
+                self.view_camera.snap()
+            if not force:
+                self._toast("Got out of the car")
+        return True
+
+    def _drive(self, keys, mouse_delta, dt):
+        driver, parked = self.driver, self.scene.parked_cars
+        if driver.update(keys, mouse_delta, dt, self.collision, self.scene.circles()) > BUMP_SOUND_SPEED:
+            self._sfx("land")
+        parked.set_driven_pose(driver.x, driver.z, driver.yaw)
+        parked.set_driven_visible(not driver.seat_view)
+        driver.seat_camera(self.camera)
+        if not driver.seat_view:
+            self.car_camera.update(dt)
+
     @property
     def _third_person_view(self):
-        return self.mode == Mode.FREE and getattr(self, "third_person", False)
+        return self.mode == Mode.FREE and getattr(self, "third_person", False) and self.driver is None
+
+    # The camera the mouse wheel zooms in Free mode, or None in a first-person view.
+    @property
+    def _chase_view(self):
+        if self.mode != Mode.FREE:
+            return None
+        if self.driver is not None:
+            return None if self.driver.seat_view else self.car_camera
+        return self.view_camera if self._third_person_view else None
 
     def _common_key(self, key):
         renderer = self.renderer
@@ -299,7 +422,9 @@ class App:
 
     def _update(self, dt):
         keys = pygame.key.get_pressed()
-        if self.mode == Mode.FREE:
+        if self.mode == Mode.FREE and self.driver is not None:
+            self._drive(keys, pygame.mouse.get_rel() if self.mouse_captured else None, dt)
+        elif self.mode == Mode.FREE:
             mouse_delta = pygame.mouse.get_rel() if self.mouse_captured else None
             x0, z0 = float(self.camera.position[0]), float(self.camera.position[2])
             self.player.update(keys, mouse_delta, dt)
@@ -327,16 +452,27 @@ class App:
         closes_soon = light.daylight_in(config.CAMPUS_EVACUATE_SECONDS) < config.CAMPUS_CLOSE_DAYLIGHT
         scene.update_dynamic(dt, player_xz, campus_open=campus_open,
                              campus_closing=campus_open and closes_soon, day_phase=light.phase,
-                             day_seconds=light.day_seconds)
+                             day_seconds=light.day_seconds, player_circles=self._player_circles(player_xz))
         light.advance(dt)
         self.weather.update(dt)
         car = nearest_car_distance(getattr(scene, "traffic", None), *player_xz)
+        if self.driver is not None and abs(self.driver.speed) > ENGINE_SOUND_SPEED:
+            car = 0.0
         self.audio.update(dt, self.weather, self.light, car)
         traffic = getattr(scene, "traffic", None)
         if traffic is not None:
             right = (float(self.camera.right[0]), float(self.camera.right[2]))
             self.audio.ped_footsteps(dt, traffic.agents, player_xz, right, self._surface_at)
         self.renderer.invalidate_shadows(scene.has_motion())
+
+    # What traffic must stop for: the player (on foot or in their car) and cars they left on a road.
+    def _player_circles(self, player_xz):
+        parked = getattr(self.scene, "parked_cars", None)
+        if self.driver is not None:
+            circles = self.driver.circles()
+        else:
+            circles = [(player_xz[0], player_xz[1], PLAYER_CIRCLE_RADIUS)]
+        return circles + (parked.on_road_circles() if parked is not None else [])
 
     def _step_surface(self):
         return self._surface_at(float(self.camera.position[0]), float(self.camera.position[2]))
@@ -360,10 +496,10 @@ class App:
             f"Glass reflections: {'ON' if renderer.reflections_on else 'OFF'}",
             f"Debug: {renderer.debug_name}    Weather: {self.weather.label}",
             f"Time: {self.light.clock} ({'real' if self.light.real_clock else 'fast'})",
-        ]
+        ] + ([f"Driving: {self.driver.km_h:.0f} km/h"] if self.driver is not None else [])
 
     def _render(self):
-        view = self.view_camera if self._third_person_view else self.camera
+        view = self._chase_view or self.camera
         self.renderer.render_world(self.scene, self.skybox, view, self.light, self.weather)
         self.hud.draw(self.window.width, self.window.height, self.mode, self.camera,
                       last_mode=self._last_active_mode, mouse_captured=self.mouse_captured,

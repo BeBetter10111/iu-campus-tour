@@ -64,6 +64,16 @@ class CollisionWorld:
         return any(circle_hits_rings(px, pz, r, self.edges[i])
                    for i in self._blocking_candidates(pos, r, step_height))
 
+    # True when a circle at (x, z) touches a collider reaching into the height band bottom..top.
+    def circle_blocked(self, x, z, radius, bottom, top):
+        if len(self.aabb_mins) == 0:
+            return False
+        mins, maxs = self.aabb_mins, self.aabb_maxs
+        near = ((mins[:, 0] < x + radius) & (maxs[:, 0] > x - radius)
+                & (mins[:, 2] < z + radius) & (maxs[:, 2] > z - radius)
+                & (mins[:, 1] < top) & (maxs[:, 1] > bottom))
+        return any(circle_hits_rings(float(x), float(z), radius, self.edges[i]) for i in np.flatnonzero(near))
+
     # Top of the highest ledge the player can stand on here: at most STEP_HEIGHT above the feet.
     def support_height(self, x, z, feet):
         if len(self.aabb_mins) == 0:

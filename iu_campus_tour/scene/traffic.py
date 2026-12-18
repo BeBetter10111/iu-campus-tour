@@ -48,6 +48,8 @@ ARRIVAL_GAP = {"car": 14.0, "ped": 2.5}
 # If the player is near every gate, an arrival starts up to this far (road metres) back along the outside road.
 ARRIVAL_LEAD_IN_MAX = 150.0
 ARRIVAL_SEED = 31
+# A player on foot, as traffic sees them.
+PLAYER_CIRCLE_RADIUS = 0.35
 
 # The simulation advances in fixed steps of SIM_STEP seconds, whatever the frame rate; drawing blends
 # the last two steps. A frame longer than MAX_STEPS_PER_FRAME steps (under ~6 fps) drops the excess.
@@ -579,6 +581,7 @@ class Agent:
         diff = self.dodge_target - self.dodge
         self.dodge += max(-step, min(step, diff))
 
+    # player: (x, z, r) circles the player takes up (a person, or the car they drive).
     def update(self, dt, others, player, blockers, trees=None, cars=None, signals=None):
         if self.kind == "ped":
             if cars is None:
@@ -654,7 +657,7 @@ class Agent:
         gap = 5.0 + self.speed * 0.8 if self.kind == "car" else 1.8
         half_w = 1.25 if self.kind == "car" else 0.55
         c, s = math.cos(self.yaw), math.sin(self.yaw)
-        circles = [(player[0], player[1], 0.35)] if player is not None else []
+        circles = list(player) if player is not None else []
         x, z, base = self.x, self.z, gap + self.length / 2 + half_w
         if isinstance(others, Crowd):
             others = [others[i] for i in others.grid.query(x, z, base + others.max_reach)]
@@ -884,6 +887,14 @@ class TrafficSystem:
         self._place_arrival(agent, chosen[0], chosen[1], outside)
         return True
 
+    # The player took this car over: it leaves the road now and a car like it drives in later.
+    def take(self, agent):
+        agent.hidden = True
+        agent.route.clear()
+        agent.exit_dist, agent.region, agent.destination = None, None, None
+        if not self.closed and agent not in self.arrivals:
+            self.arrivals.append(agent)
+
     def _update_arrivals(self, dt, player_xz):
         if not self.arrivals or self.closed:
             return
@@ -891,12 +902,15 @@ class TrafficSystem:
         if self._arrival_wait <= 0.0 and self._release_arrival(player_xz):
             self._arrival_wait = ARRIVAL_INTERVAL
 
-    def update(self, dt, player_xz=None):
+    # player_circles: (x, z, r) the player takes up; by default a person standing at player_xz.
+    def update(self, dt, player_xz=None, player_circles=None):
+        if player_circles is None and player_xz is not None:
+            player_circles = [(player_xz[0], player_xz[1], PLAYER_CIRCLE_RADIUS)]
         self._acc = min(self._acc + max(dt, 0.0), SIM_STEP * MAX_STEPS_PER_FRAME)
         while self._acc >= SIM_STEP:
             for agent in self.agents:
                 agent.keep_previous()
-            self._step(SIM_STEP, player_xz)
+            self._step(SIM_STEP, player_xz, player_circles)
             self._acc -= SIM_STEP
             self.steps += 1
         self.alpha = self._acc / SIM_STEP
@@ -904,14 +918,14 @@ class TrafficSystem:
             if not agent.hidden:
                 agent.interpolate(self.alpha)
 
-    def _step(self, dt, player_xz):
+    def _step(self, dt, player_xz, player_circles=None):
         for signal in self.signals:
             signal.update(dt)
         self._update_arrivals(dt, player_xz)
         if not (self.closed or self.closing):
             crowd = Crowd([a for a in self.agents if not a.hidden])
             for i, agent in enumerate(crowd):
-                agent.update(dt, crowd, player_xz, self.blockers, self.trees, crowd.cars, self.signal_at)
+                agent.update(dt, crowd, player_circles, self.blockers, self.trees, crowd.cars, self.signal_at)
                 crowd.moved(i)
             return
         if self._closed_blockers is None:
@@ -919,7 +933,7 @@ class TrafficSystem:
         crowd = Crowd([a for a in self.agents if not a.hidden])
         for i, agent in enumerate(crowd):
             if agent.exit_dist is not None:
-                agent.update(dt, crowd, player_xz, self.blockers, self.trees, crowd.cars, self.signal_at)
+                agent.update(dt, crowd, player_circles, self.blockers, self.trees, crowd.cars, self.signal_at)
                 crowd.moved(i)
                 if not self._inside(agent):
                     agent.exit_dist = None
@@ -929,7 +943,7 @@ class TrafficSystem:
             sub, _components, _gates, outside = self._outside(agent.graph)
             clips = agent.nxt in outside and agent.nxt not in sub.get(agent.node, {})
             before = dict(agent.__dict__)
-            agent.update(dt, crowd, player_xz, self.blockers if clips else self._closed_blockers, self.trees,
+            agent.update(dt, crowd, player_circles, self.blockers if clips else self._closed_blockers, self.trees,
                          crowd.cars, self.signal_at)
             # One already walking out may cut back over the line at a corner; only stop those heading in.
             if self._inside(agent) and agent.nxt not in outside:
@@ -1050,8 +1064,9 @@ def parked_car_spots(polygon, gates, rng, limit, columns=()):
 def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
     from graphics.mesh import Mesh
     from graphics.texture import Texture
-    from scene.scene import SceneObject, DynamicObject
+    from scene.scene import DynamicObject
     from scene.avatar import OUTFITS, palette_image as body_palette_image
+    from scene.parked_cars import ParkedCars
     from scene.pedestrian_figure import PedestrianFigure
     from scene.traffic_entity import TrafficEntity
 
@@ -1067,6 +1082,10 @@ def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
             mesh_cache[("c", i)] = Mesh(*car_arrays(i))
         return mesh_cache[("c", i)]
 
+    def car_object(variant):
+        return DynamicObject(car_mesh(variant), palette, specular=0.35, shininess=48.0)
+
+    parked = scene.parked_cars = scene.add_entity(ParkedCars(car_object))
     budget = int(cfg["parked_cars"])
     for parking in landscape.get("parking", []):
         if budget <= 0:
@@ -1076,9 +1095,8 @@ def populate_traffic(scene, data, landscape, obstacle_edges, spawn_xz=None):
         else:
             columns = ()
         for (x, z) in parked_car_spots(parking["polygon"], parking.get("gates"), rng, budget, columns):
-            car = SceneObject(car_mesh(int(rng.integers(8))), palette, position=(x, 0.04, z), rotation_y=90.0)
-            car.cast_shadow, car.collidable, car.specular, car.shininess = True, True, 0.35, 48.0
-            scene.add(car)
+            # Nose along -z, as the lots were laid out.
+            parked.add(x, z, -math.pi / 2, int(rng.integers(8)))
             budget -= 1
 
     pts = np.array([q for b in data["buildings"] for q in b["outer"]], float)

@@ -112,6 +112,32 @@ TP_RETURN_RATE = 4.0
 TP_HIDE_DISTANCE = 0.6
 AVATAR_TURN_RATE = 540.0
 
+# Driving a car (Free mode, F to get in/out). Speeds in m/s, rates per second, angles in radians.
+CAR_MAX_SPEED = 14.0
+CAR_REVERSE_SPEED = 4.0
+CAR_ACCEL = 4.5
+CAR_BRAKE = 9.0
+CAR_HANDBRAKE = 14.0
+CAR_DRAG = 0.35
+CAR_WHEELBASE = 2.6
+CAR_MAX_STEER = 0.6
+# Steering lock left at top speed, as a fraction of CAR_MAX_STEER.
+CAR_STEER_AT_SPEED = 0.35
+CAR_STEER_RATE = 2.5
+# Share of the speed kept (backwards) after hitting something.
+CAR_BUMP = 0.2
+# How close (metres from the car's outline) the player must be to get in.
+CAR_ENTER_REACH = 2.5
+# Driver's eye relative to the car centre: forward, height, to the left.
+CAR_SEAT = (-0.1, 1.25, 0.4)
+CAR_CHASE_DISTANCE = 7.0
+CAR_CHASE_MIN_DISTANCE = 4.0
+CAR_CHASE_MAX_DISTANCE = 14.0
+# Chase pivot above the driver's eye.
+CAR_CHASE_HEIGHT = 0.9
+# How fast the look-around eases back to straight ahead once the mouse stops (1/s).
+CAR_LOOK_RETURN = 1.5
+
 TOUR_SPEED = 15.0
 TOUR_LOOK_AHEAD = 6.0
 TOUR_LOOK_SMOOTH = 3.0

@@ -11,6 +11,7 @@ HELP_LINES = [
     "W A S D: move    Shift: run",
     "SPACE: jump    TAB: release mouse",
     "V: 1st/3rd person    Wheel: zoom",
+    "F: get in/out of a car",
     "J: normal maps    K: glass reflections",
     "Y: weather (cycle / auto)",
     "T: pause time    U: real clock / fast day",

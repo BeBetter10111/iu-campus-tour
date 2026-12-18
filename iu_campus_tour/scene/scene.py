@@ -14,6 +14,8 @@ class WorldTick(NamedTuple):
     campus_open: bool = True
     campus_closing: bool = False
     day_seconds: float = config.DAY_NIGHT_DURATION
+    # (x, z, r) of what the player occupies, for traffic to stop at; None means a person at player_xz.
+    player_circles: list = None
 
 
 class MapMarker(NamedTuple):
@@ -223,14 +225,14 @@ class Scene:
         markers = (entity.map_marker() for entity in self.entities)
         return [marker for marker in markers if marker is not None]
 
-    def circles(self):
-        parts = [entity.circles() for entity in self.entities]
+    def circles(self, exclude=None):
+        parts = [entity.circles() for entity in self.entities if entity is not exclude]
         parts = [part for part in parts if len(part)]
         return np.concatenate(parts) if parts else NO_CIRCLES
 
     def update_dynamic(self, dt, player_xz=None, campus_open=True, campus_closing=False, day_phase=0.0,
-                       day_seconds=config.DAY_NIGHT_DURATION):
-        tick = WorldTick(player_xz, day_phase, campus_open, campus_closing, day_seconds)
+                       day_seconds=config.DAY_NIGHT_DURATION, player_circles=None):
+        tick = WorldTick(player_xz, day_phase, campus_open, campus_closing, day_seconds, player_circles)
         for entity in self.entities:
             entity.update(dt, tick)
 

@@ -100,7 +100,7 @@ def test_agent_stops_for_player_in_front():
     c, s = math.cos(a.yaw), math.sin(a.yaw)
     player = (a.x + c * 1.0, a.z + s * 1.0)
     for _ in range(40):
-        a.update(0.05, ts.agents, player, [SQUARE])
+        a.update(0.05, ts.agents, [(*player, T.PLAYER_CIRCLE_RADIUS)], [SQUARE])
     assert a.speed < 0.15
 
 
@@ -367,3 +367,29 @@ def test_render_pose_interpolates_between_steps():
     gate, inner = gates[0]
     ts._place_arrival(car, [gate], inner, outside)
     assert (car.rx, car.rz, car.ryaw) == (car.x, car.z, car.yaw)
+
+
+def test_a_car_the_player_left_on_the_road_stops_traffic():
+    ts = T.build_traffic(ROADS, [], {"cars": 1, "pedestrians": 0, "signals": False}, seed=5)
+    car = ts.agents[0]
+    _run_steps(ts, 0.05, 30)
+    c, s = math.cos(car.yaw), math.sin(car.yaw)
+    blocker = (car.x + c * 6.0, car.z + s * 6.0)
+    circles = [(blocker[0] + c * 1.2, blocker[1] + s * 1.2, 0.9), (blocker[0] - c * 1.2, blocker[1] - s * 1.2, 0.9)]
+    for _ in range(80):
+        ts.update(0.05, None, circles)
+    assert car.speed < 0.3
+    assert math.hypot(car.x - blocker[0], car.z - blocker[1]) > 3.0
+
+
+def test_a_taken_traffic_car_comes_back_through_a_gate():
+    ts = _campus_traffic()
+    car = next(a for a in ts.agents if a.kind == "car")
+    ts.take(car)
+    assert car.hidden and car in ts.arrivals
+    for _ in range(400):
+        ts.update(0.05, (500.0, 500.0))
+        if not car.hidden:
+            break
+    assert not car.hidden
+    assert math.hypot(car.x - GATE[0], car.z - GATE[1]) < 2.0

@@ -24,7 +24,7 @@ class TrafficEntity:
 
     def update(self, dt, tick):
         self.system.set_open(tick.campus_open, closing=tick.campus_closing)
-        self.system.update(dt, tick.player_xz)
+        self.system.update(dt, tick.player_xz, tick.player_circles)
         self._sync_objects(dt, tick.player_xz)
 
     # Indices of the animated figures close enough to the player to get jointed bodies.
