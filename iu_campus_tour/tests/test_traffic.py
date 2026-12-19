@@ -624,3 +624,17 @@ def test_walker_waits_at_the_kerb_for_a_car_too_close_to_stop():
             assert ped.z < -half_width + 0.1
             waited = waited or ped.speed < 0.1
     assert waited and ped.z > half_width
+
+
+def test_walkers_go_round_by_a_set_back_crosswalk():
+    roads = [{"kind": "tertiary", "points": [[-50, 0], [0, 0], [50, 0]]},
+             {"kind": "service", "points": [[0, -50], [0, 0], [0, 50]]}]
+    crossings = find_crossings(roads, T.ROAD_WIDTH, T.CAR_KINDS, T.PED_KINDS)
+    graph = T.route_through_crosswalks(T.usable_graph(roads, T.PED_KINDS, []), crossings)
+    path = T.shortest_path(graph, (0.0, -50.0), (0.0, 50.0))
+    x = crossings[0]["at"][0]
+    # Over the road only on the stripes, never through the middle of the junction.
+    assert (0.0, 0.0) not in graph
+    for (ax, az), (bx, bz) in zip(path, path[1:]):
+        if az * bz < 0.0:
+            assert abs(ax - x) < 1e-6 and abs(bx - x) < 1e-6

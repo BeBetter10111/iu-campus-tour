@@ -98,6 +98,8 @@ KERB_REACH = 3.0
 # A waiting walker aims to stop this far (metres) short of the kerb, to leave room to slow down.
 KERB_STOP_GAP = 0.3
 CROSSWALK_EDGE_SNAP = 0.5
+# Walkers going round to a set-back crosswalk keep this far (metres) outside the kerb.
+KERB_PATH_OUT = 0.5
 EXIT_SPEEDUP = 2.0
 
 # Agents plan routes to random destinations at least this far (metres) from where they plan.
@@ -1773,6 +1775,57 @@ def crosswalks_on_edges(crosswalks, graph):
     return dict(out)
 
 
+def _link(graph, a, b):
+    if a != b:
+        graph[a][b] = graph[b][a] = math.hypot(b[0] - a[0], b[1] - a[1])
+
+
+# Walkers who crossed where a crosswalk used to be, in a junction, go round by where it is now:
+# to the kerb, along it to the crosswalk, over, and back to their path.
+def route_through_crosswalks(graph, crosswalks):
+    for crossing in crosswalks:
+        if "from" not in crossing:
+            continue
+        old = np.asarray(crossing["from"], float)
+        ux, uz = crossing["dir"]
+        normal = np.array([-uz, ux])
+        out = crossing["half_width"] + KERB_PATH_OUT
+        centre = np.asarray(crossing["at"], float)
+        new_kerb = {side: _key(centre + normal * side * out) for side in (1, -1)}
+        crossed = False
+        for a in list(graph):
+            for b in list(graph.get(a, {})):
+                if not a < b:
+                    continue
+                pa, pb = np.asarray(a, float), np.asarray(b, float)
+                side_a, side_b = float((pa - old) @ normal), float((pb - old) @ normal)
+                if side_a * side_b > 0.0 or max(abs(side_a), abs(side_b)) < 1e-6:
+                    continue
+                hit = pa + (pb - pa) * (side_a / (side_a - side_b))
+                if np.hypot(*(hit - old)) > 0.5:
+                    continue
+                del graph[a][b], graph[b][a]
+                for end, side in ((a, side_a), (b, side_b)):
+                    if abs(side) < 1e-6:
+                        continue
+                    # Where this edge reaches the kerb path, or its far end if that is nearer the road.
+                    kerb = end if abs(side) <= out else \
+                        _key(hit + (np.asarray(end, float) - hit) * (out / abs(side)))
+                    _link(graph, kerb, end)
+                    _link(graph, kerb, new_kerb[1 if side > 0.0 else -1])
+                crossed = True
+        if crossed:
+            _link(graph, new_kerb[1], new_kerb[-1])
+        old_key = _key(old)
+        if old_key in graph and not graph[old_key]:
+            del graph[old_key]
+        elif crossed and old_key in graph:
+            # Walkers along the street still reach the side paths, by way of the crosswalk.
+            for kerb in new_kerb.values():
+                _link(graph, old_key, kerb)
+    return graph
+
+
 def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, trees=None, road_widths=None):
     cfg = {**DEFAULTS, **(cfg or {})}
     rng = np.random.default_rng(cfg.get("seed", seed))
@@ -1799,7 +1852,8 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
             lanes[(a, b)] = lane
         return lanes[(a, b)]
 
-    ped_graph = usable_graph(roads, PED_KINDS, blockers, bounds)
+    crosswalks = find_crossings(roads, width_of, CAR_KINDS, PED_KINDS)
+    ped_graph = route_through_crosswalks(usable_graph(roads, PED_KINDS, blockers, bounds), crosswalks)
     cars = _spawn("car", car_graph, int(cfg["cars"]), rng, 14.0, avoid, cfg["car_speed"], car_lane,
                   1.0, 4.2, 1.5, 8)
     car_edges = map_edge_nodes(roads, CAR_KINDS, car_graph, bounds)
@@ -1816,7 +1870,7 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
         ped.half_width = 0.5 * widths.get((ped.node, ped.nxt), DEFAULT_PATH_WIDTH)
     signals = place_signals(car_graph, kind_of, int(cfg["signals_max"]), rng) if cfg["signals"] else []
     system = TrafficSystem(cars + peds, blockers, trees, signals=signals)
-    system.crosswalks = find_crossings(roads, width_of, CAR_KINDS, PED_KINDS)
+    system.crosswalks = crosswalks
     system.crosswalks_on = crosswalks_on_edges(system.crosswalks, car_graph)
     system.kind_of = kind_of
     system._junctions = None

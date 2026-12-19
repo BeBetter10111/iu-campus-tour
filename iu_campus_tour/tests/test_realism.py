@@ -160,3 +160,16 @@ def test_blockers_bbox_filter_keeps_point_tests_exact():
     b = T.Blockers([sq])
     assert len(T._near(b, 5, 5)) == 1 and len(T._near(b, 30, 5)) == 0
     assert len(T._near(b, 10.4, 5, margin=0.5)) == 1
+
+
+def test_crosswalk_at_a_four_way_junction_is_set_back_from_it():
+    street = {"kind": "tertiary", "points": [[-50, 0], [0, 0], [50, 0]]}
+    lane = {"kind": "service", "points": [[0, -50], [0, 0], [0, 50]]}
+    widths = {"tertiary": 8.0, "service": 5.5}
+    crossings = find_crossings([street, lane], widths, {"tertiary", "service"}, {"service"})
+    assert len(crossings) == 1
+    crossing = crossings[0]
+    # Clear of the service road's edge by the setback, stripes and all.
+    x, z = crossing["at"]
+    assert abs(z) < 1e-6 and abs(abs(x) - (2.75 + 1.0 + 1.5)) < 1e-6
+    assert crossing["from"] == (0.0, 0.0) and crossing["dir"] in ((1.0, 0.0), (-1.0, 0.0))
