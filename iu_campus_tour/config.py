@@ -26,7 +26,6 @@ MOUSE_SENSITIVITY = 0.1
 
 ASSET_DIR = Path(__file__).resolve().parent / "assets"
 TEXTURE_DIR = ASSET_DIR / "textures"
-MODEL_DIR = ASSET_DIR / "models"
 SKYBOX_DIR = ASSET_DIR / "skybox"
 DATA_DIR = ASSET_DIR / "data"
 FONT_DIR = ASSET_DIR / "fonts"
@@ -177,29 +176,8 @@ CAR_LOOK_RETURN = 1.5
 TOUR_SPEED = 15.0
 TOUR_LOOK_AHEAD = 6.0
 TOUR_LOOK_SMOOTH = 3.0
-TOUR_WAYPOINTS = [
-    (-125.0, 1.7, 39.5),
-    (10.0, 1.7, 39.5),
-    (-57.0, 1.7, -39.0),
-    (-63.0, 1.7, -39.0),
-    (-141.7, 1.7, 20.0),
-]
-TOUR_STOP_NAMES = [
-    "A1 entrance - south road",
-    "Southeast corner of Area A",
-    "North road - A2 Building",
-    "North road - AquaLab",
-    "West side - IU Canteen",
-]
-TOUR_STOP_INFO = [
-    {"info": "Start of the tour on the south road, west of the A1 entrance.", "look": "A1 Building"},
-    {"info": "South-east corner of Area A; the Administration Building is across the road.",
-     "look": "Administration Building"},
-    {"info": "North road in front of A2, the northern block of Area A (IU Book Zone).",
-     "look": "A2 Building"},
-    {"info": "North road of Area A, in front of AquaLab, the biotechnology laboratory.", "look": "AquaLab"},
-    {"info": "West side of the campus, in front of the IU Canteen.", "look": "Canteen"},
-]
+# The tour's stops: where, what they are called, what the panel says, which place to face.
+TOUR_FILE = DATA_DIR / "tour.json"
 TOUR_STOP_SECONDS = 7.0
 TOUR_CLEARANCE = 2.5
 TOUR_CORNER_RADIUS = 12.0

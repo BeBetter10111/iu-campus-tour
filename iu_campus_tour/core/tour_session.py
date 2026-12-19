@@ -1,7 +1,7 @@
-import config
 from scene.path import CatmullRomPath
 from scene.places import find_place, nearby_places, place_in_view
 from scene.tour import TourController
+from scene.tour_stops import load_tour_stops, stop_waypoints
 
 TOUR_SPEED_MIN = 0.5
 TOUR_SPEED_MAX = 12.0
@@ -11,7 +11,8 @@ STOP_SEARCH_RADIUS = 80.0
 class TourSession:
 
     def __init__(self, scene, places, height_fn, clear_fn):
-        tour_points = getattr(scene, "tour_waypoints", None) or config.TOUR_WAYPOINTS
+        eye_height, self.stop_specs = load_tour_stops()
+        tour_points = getattr(scene, "tour_waypoints", None) or stop_waypoints(eye_height, self.stop_specs)
         path = CatmullRomPath(tour_points, closed=True)
         tour_info = getattr(scene, "tour_info", None) or {}
 
@@ -31,10 +32,8 @@ class TourSession:
         self.label_place = None
 
     def _stop_detail(self, index, name, s, path):
-        names = list(getattr(config, "TOUR_STOP_NAMES", []) or [])
-        infos = list(getattr(config, "TOUR_STOP_INFO", []) or [])
-        name_matches = index < len(infos) and index < len(names) and names[index] == name
-        spec = infos[index] if name_matches else {}
+        specs = self.stop_specs
+        spec = specs[index] if index < len(specs) and specs[index].get("name") == name else {}
 
         place = find_place(self.places, spec.get("look"))
         if place is None:
@@ -65,6 +64,14 @@ class TourSession:
         speed = self.controller.speed + step
         self.controller.speed = min(max(speed, TOUR_SPEED_MIN), TOUR_SPEED_MAX)
         return self.controller.speed
+
+    # Returns False when there is no stop i.
+    def jump_to_stop(self, i, camera):
+        if not 0 <= i < len(self.stops):
+            return False
+        self.controller.jump_to_stop(i, camera)
+        self.label_place = None
+        return True
 
     # Returns False when not at a stop, so there is nothing to skip.
     def skip_stop(self):

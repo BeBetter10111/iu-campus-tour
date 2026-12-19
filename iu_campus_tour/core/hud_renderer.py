@@ -167,7 +167,7 @@ class HudRenderer:
         if status:
             current_label = "Now at" if controller.at_stop else "Last stop"
             lines += [f"{current_label}: {status[0]}", f"Next: {status[1]}"]
-        lines.append("SPACE pause   +/- speed   ENTER next   T time   M menu")
+        lines.append("SPACE pause   +/- speed   ENTER next   1-9 go to stop   T time   M menu")
 
         panel = texts["tour"].get(lines, title=False, font_size=20, pad=14)
         x, y, panel_w, panel_h = overlay.draw_at(panel, w, h, anchor="topleft", offset=(0, self._map_h))

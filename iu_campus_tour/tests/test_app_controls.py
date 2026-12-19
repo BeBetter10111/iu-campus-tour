@@ -106,3 +106,29 @@ def test_choosing_back_closes_settings():
     app.menu_page, app.settings_index = "settings", 2
     app._on_key_down(pygame.K_RETURN)
     assert app.menu_page == "main" and app.settings[2].values == []
+
+
+def _tour_app(stops):
+    app = App.__new__(App)
+    app.mode = Mode.TOUR
+    app.camera = object()
+    app.toasts, app.jumps = [], []
+    app._toast = app.toasts.append
+    app._sfx = lambda name: None
+
+    def jump(i, camera):
+        app.jumps.append(i)
+        return i < len(stops)
+
+    app.tour = SimpleNamespace(stops=stops, jump_to_stop=jump)
+    return app
+
+
+def test_number_keys_in_the_tour_jump_to_that_stop():
+    app = _tour_app([("A", 0.0), ("B", 0.3), ("C", 0.6)])
+    app._tour_key(pygame.K_3)
+    app._tour_key(pygame.K_KP1)
+    assert app.jumps == [2, 0]
+    assert app.toasts == ["Stop 3/3: C", "Stop 1/3: A"]
+    app._tour_key(pygame.K_9)
+    assert app.toasts[-1] == "Only 3 stops"

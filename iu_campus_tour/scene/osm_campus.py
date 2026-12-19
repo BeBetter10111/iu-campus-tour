@@ -16,6 +16,7 @@ from graphics.roads import polyline_strip, polygon_flat, merge_meshes, quad_flat
 from graphics.stairs import Stair, stairs_mesh
 from graphics.vegetation import build_plants
 from scene.data import load_json
+from scene.tour_stops import load_tour_stops, stop_waypoints
 from scene.airplane import Airplane
 from scene.geometry2d import rings_to_edges, circle_hits_rings
 from scene.landscape import Constraints, generate_vegetation
@@ -489,13 +490,13 @@ def _add_campus_fence(scene, data, landscape, styles, report):
 
 
 def _config_tour_specs():
-    cfg_points = getattr(config, "TOUR_WAYPOINTS", None)
-    if not (cfg_points and len(cfg_points) >= 3):
+    eye_height, stops = load_tour_stops()
+    if len(stops) < 3:
         return None, None
-    stop_names = list(getattr(config, "TOUR_STOP_NAMES", []) or [])
-    names = [stop_names[i] if i < len(stop_names) else f"Waypoint {i + 1}" for i in range(len(cfg_points))]
+    names = [stop.get("name") or f"Waypoint {i + 1}" for i, stop in enumerate(stops)]
+    cfg_points = stop_waypoints(eye_height, stops)
     base = {
-        "eye_height": float(cfg_points[0][1]),
+        "eye_height": eye_height,
         "clearance": float(getattr(config, "TOUR_CLEARANCE", 2.5)),
         "corner_smoothing": float(getattr(config, "TOUR_CORNER_RADIUS", 12.0)),
     }

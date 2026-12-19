@@ -28,6 +28,9 @@ from scene.traffic import PLAYER_CIRCLE_RADIUS
 from scene.weather import Weather
 
 TOUR_SPEED_STEP = 0.5
+# Tour mode: number keys (top row or number pad) 1-9 jump to that stop.
+STOP_KEYS = {**{getattr(pygame, f"K_{n}"): n - 1 for n in range(1, 10)},
+             **{getattr(pygame, f"K_KP{n}"): n - 1 for n in range(1, 10)}}
 # Footsteps crunch once snow covers the ground at least this much.
 SNOW_STEPS = 0.5
 # Driving faster than this (m/s) plays the engine sound as if a car were right here.
@@ -266,6 +269,16 @@ class App:
             self._toast(f"Speed: {tour.change_speed(-TOUR_SPEED_STEP):.1f} m/s")
         elif key in (pygame.K_RETURN, pygame.K_KP_ENTER) and tour.skip_stop():
             self._toast("Continuing the tour")
+        elif key in STOP_KEYS:
+            self._jump_to_stop(STOP_KEYS[key])
+
+    def _jump_to_stop(self, i):
+        tour = self.tour
+        if not tour.jump_to_stop(i, self.camera):
+            self._toast(f"Only {len(tour.stops)} stops")
+            return
+        self._sfx("chime")
+        self._toast(f"Stop {i + 1}/{len(tour.stops)}: {tour.stops[i][0]}")
 
     def _free_key(self, key):
         player = self.player

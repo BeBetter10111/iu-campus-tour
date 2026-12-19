@@ -40,8 +40,8 @@ python3 -m venv .venv
 ### Menu
 | Key | Function |
 |---|---|
-| 1 / 2 (or ↑ ↓ + ENTER, or mouse click) | Free exploration / automatic tour |
-| ESC | Quit |
+| 1 / 2 / 3 (or ↑ ↓ + ENTER, or mouse click) | Free exploration / automatic tour / settings |
+| Q / ESC | Quit |
 
 ### Free exploration
 | Key | Function |
@@ -52,6 +52,22 @@ python3 -m venv .venv
 | R | Return to the spawn point |
 | TAB | Release / capture the mouse |
 | H | Show / hide the help panel |
+| V | First / third person |
+| Mouse wheel | Zoom the third-person camera |
+| F | Get into the nearest car |
+
+### Driving (after F next to a car)
+| Key | Function |
+|---|---|
+| W / S | Accelerate / brake, then reverse (automatic gearbox) |
+| A / D | Steer |
+| SPACE | Handbrake (slides the rear out in a turn) |
+| Mouse | Look around |
+| V | Driver's seat / chase view (mouse wheel zooms the chase view) |
+| F | Get out |
+| R | Get out and return to the spawn point (the car is repaired) |
+
+With I on, the information panel shows speed, gear, rpm and car health.
 
 ### Automatic tour
 | Key | Function |
@@ -59,6 +75,7 @@ python3 -m venv .venv
 | SPACE | Pause / resume the tour |
 | ENTER | Leave the current stop now (otherwise the tour continues after 7 s) |
 | + / - | Change tour speed |
+| 1-9 | Jump to stop 1-9 |
 
 ### Both modes
 | Key | Function |
@@ -67,6 +84,8 @@ python3 -m venv .venv
 | U | Switch between the computer's real clock and the fast 5-minute day |
 | B | Switch specular between Phong and Blinn-Phong |
 | N | Shadows on / off |
+| J | Normal maps on / off |
+| K | Glass reflections on / off |
 | Y | Weather: Clear → Rain → Thunderstorm → Fog → Snow → Auto |
 | F2 | Debug view: normal → shadow factor → normals |
 | I | Show technical information (FPS, position, heading) |
@@ -98,7 +117,7 @@ python3 -m venv .venv
 | `graphics/` | Matrices, shaders, meshes, textures, shadow map, building extrusion |
 | `scene/` | Campus builder, camera, light, collision, tour path, traffic |
 | `assets/shaders/` | GLSL shaders (Phong/Blinn-Phong, shadow depth, skybox, UI) |
-| `assets/data/` | OSM campus data (already downloaded, `campus_osm.json`) and hand-made overrides |
+| `assets/data/` | OSM campus data (already downloaded, `campus_osm.json`), hand-made overrides, place descriptions (`places.json`) and the tour stops (`tour.json`) |
 | `tests/` | pytest tests |
 
 

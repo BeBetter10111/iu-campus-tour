@@ -1,0 +1,35 @@
+{
+  "eye_height": 1.7,
+  "stops": [
+    {
+      "name": "A1 entrance - south road",
+      "at": [-125.0, 39.5],
+      "info": "Start of the tour on the south road, west of the A1 entrance.",
+      "look": "A1 Building"
+    },
+    {
+      "name": "Southeast corner of Area A",
+      "at": [10.0, 39.5],
+      "info": "South-east corner of Area A; the Administration Building is across the road.",
+      "look": "Administration Building"
+    },
+    {
+      "name": "North road - A2 Building",
+      "at": [-57.0, -39.0],
+      "info": "North road in front of A2, the northern block of Area A (IU Book Zone).",
+      "look": "A2 Building"
+    },
+    {
+      "name": "North road - AquaLab",
+      "at": [-63.0, -39.0],
+      "info": "North road of Area A, in front of AquaLab, the biotechnology laboratory.",
+      "look": "AquaLab"
+    },
+    {
+      "name": "West side - IU Canteen",
+      "at": [-141.7, 20.0],
+      "info": "West side of the campus, in front of the IU Canteen.",
+      "look": "Canteen"
+    }
+  ]
+}
