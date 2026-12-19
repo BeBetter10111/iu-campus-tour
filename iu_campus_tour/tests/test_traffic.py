@@ -469,3 +469,71 @@ def test_stuck_agents_far_from_the_player_still_ghost():
         ts.update(0.05, (500.0, 500.0))
         ghosted = ghosted or a.ghost > 0.0 or b.ghost > 0.0
     assert ghosted
+
+
+# A long straight road the bounds cut at x = ±100, with a short cul-de-sac off its middle.
+EDGE_BOUNDS = (-100.0, -100.0, 100.0, 100.0)
+EDGE_ROADS = [{"kind": "service", "points": [[x, 0] for x in range(-200, 201, 20)]},
+              {"kind": "service", "points": [[0, 0], [0, 40]]}]
+FAR_PLAYER = (500.0, 500.0)
+
+
+def _edge_traffic(roads=EDGE_ROADS, bounds=EDGE_BOUNDS):
+    return T.build_traffic(roads, [], {"cars": 1, "pedestrians": 0, "signals": False}, seed=5, bounds=bounds)
+
+
+def test_map_edge_nodes_are_the_ends_of_roads_cut_by_the_bounds():
+    graph = T.usable_graph(EDGE_ROADS, T.CAR_KINDS, [], EDGE_BOUNDS)
+    assert T.map_edge_nodes(EDGE_ROADS, T.CAR_KINDS, graph, EDGE_BOUNDS) == {(-100.0, 0.0), (100.0, 0.0)}
+    assert T.map_edge_nodes(EDGE_ROADS, T.CAR_KINDS, graph, None) == frozenset()
+
+
+def test_traffic_drives_off_the_map_edge_and_comes_back_at_another(monkeypatch):
+    turns = _count_turns(monkeypatch)
+    ts = _edge_traffic()
+    car = ts.agents[0]
+    edges = car.edge_nodes
+    left, came_back = [], []
+    was_hidden = False
+    for _ in range(4000):
+        ts.update(0.05, FAR_PLAYER)
+        assert len(ts.agents) == 1
+        if car.hidden and not was_hidden:
+            left.append(ts.edge_queue[0][1])
+        if was_hidden and not car.hidden:
+            came_back.append(car.node)
+            assert car.node in edges and car.node != left[-1]
+        was_hidden = car.hidden
+    assert len(left) >= 2 and came_back
+    assert not turns
+
+
+def test_traffic_turns_back_at_the_map_edge_while_the_player_watches(monkeypatch):
+    turns = _count_turns(monkeypatch)
+    # Both edges, 100 m off, count as in the player's sight.
+    monkeypatch.setattr(T, "ARRIVAL_MIN_PLAYER_DIST", 150.0)
+    ts = _edge_traffic()
+    car = ts.agents[0]
+    for _ in range(2000):
+        ts.update(0.05, (0.0, 10.0))
+        assert not car.hidden
+    assert turns
+
+
+def test_some_trips_head_for_the_map_edge(monkeypatch):
+    def edge_share(chance):
+        monkeypatch.setattr(T, "EDGE_TRIP_CHANCE", chance)
+        car = _edge_traffic().agents[0]
+        dests = [car._destination_path((0.0, 0.0), (-20.0, 0.0)) for _ in range(2000)]
+        return sum(d[0] in car.edge_nodes for d in dests if d) / len(dests)
+    assert edge_share(T.EDGE_TRIP_CHANCE) >= edge_share(0.0) + 0.5 * T.EDGE_TRIP_CHANCE
+
+
+def test_agents_off_the_map_overnight_do_not_also_arrive_through_a_gate():
+    ts = _edge_traffic()
+    ts.campus_edges = rings_to_edges([[(-10, 10), (10, 10), (10, 50), (-10, 50)]])
+    car = ts.agents[0]
+    ts._reach_map_edge(car, FAR_PLAYER)
+    ts.set_open(False)
+    ts.set_open(True)
+    assert car not in ts.arrivals and len(ts.edge_queue) == 1

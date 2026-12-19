@@ -97,6 +97,17 @@ ARRIVAL_GAP = {"car": 14.0, "ped": 2.5}
 # If the player is near every gate, an arrival starts up to this far (road metres) back along the outside road.
 ARRIVAL_LEAD_IN_MAX = 150.0
 ARRIVAL_SEED = 31
+# Map edge: a dead end whose road ran on past the traffic bounds, or that stops within MAP_EDGE_SLACK
+# metres of them, is where agents leave the map; one left out of a piece of road network smaller than
+# MAP_EDGE_MIN_NODES nodes is not used.
+MAP_EDGE_SLACK = 25.0
+MAP_EDGE_MIN_NODES = 10
+# Share of new trips that head for a map edge, to leave there.
+EDGE_TRIP_CHANCE = 0.25
+# An agent that left the map stays out at least EDGE_REENTER_DELAY seconds; one comes back in at an
+# edge at most every EDGE_ARRIVAL_INTERVAL seconds.
+EDGE_REENTER_DELAY = 4.0
+EDGE_ARRIVAL_INTERVAL = 1.5
 # A player on foot, as traffic sees them.
 PLAYER_CIRCLE_RADIUS = 0.35
 
@@ -327,6 +338,24 @@ def usable_graph(roads, kinds, blockers, bounds=None):
     return out
 
 
+# Dead ends of graph (from usable_graph with these bounds) where the road runs off the map.
+def map_edge_nodes(roads, kinds, graph, bounds):
+    if bounds is None:
+        return frozenset()
+    full = build_graph(roads, allowed=kinds)
+    comp_of, members = graph_components(graph)
+    x0, z0, x1, z1 = bounds
+    edge = set()
+    for node, neighbours in graph.items():
+        if len(neighbours) != 1 or len(members[comp_of[node]]) < MAP_EDGE_MIN_NODES:
+            continue
+        cut = any(not _inside(n, bounds) for n in full.get(node, {}))
+        near = min(node[0] - x0, node[1] - z0, x1 - node[0], z1 - node[1]) < MAP_EDGE_SLACK
+        if cut or near:
+            edge.add(node)
+    return frozenset(edge)
+
+
 # (node -> component id, component id -> its nodes) for the connected parts of a graph.
 def graph_components(graph):
     comp_of, members = {}, []
@@ -369,6 +398,9 @@ class Agent:
         self.hidden = False
         self.gate_turns = 0
         self.exit_dist = None
+        # Dead ends where this agent can leave the map, and whether it has just reached one.
+        self.edge_nodes = frozenset()
+        self.at_map_edge = False
         # Nodes still to visit after nxt, ending at destination.
         self.route = deque()
         self.destination = None
@@ -515,6 +547,10 @@ class Agent:
         if cid is None or len(members[cid]) < 2:
             return None
         nodes = members[cid]
+        if self.region is None and self.edge_nodes and self.rng.random() < EDGE_TRIP_CHANCE:
+            edges = [n for n in self.edge_nodes if comp_of.get(n) == cid and n != here]
+            if edges:
+                nodes = edges
         can_go_on = any(n != came_from for n in graph[here])
         min_dist = ROUTE_MIN_DIST.get(self.kind, 40.0)
         fallback = None
@@ -795,6 +831,11 @@ class Agent:
             self.lane += max(-step, min(step, self.lane_target - self.lane))
 
         while self.s >= self._edge_len:
+            if self.nxt in self.edge_nodes and len(self.graph[self.nxt]) == 1:
+                # Road runs off the map here: the traffic system takes it out, or turns it round.
+                self.s = self._edge_len
+                self.at_map_edge = True
+                break
             self.s -= self._edge_len
             a, b = self.nxt, self._choose_next()
             self._set_edge(a, b)
@@ -1066,6 +1107,9 @@ class TrafficSystem:
         # Agents hidden overnight, waiting to come back in through a gate.
         self.arrivals = deque()
         self._arrival_wait = 0.0
+        # (agent, edge node it left by, time it left) for agents that drove off the map edge.
+        self.edge_queue = deque()
+        self._edge_wait = 0.0
         self.rng = np.random.default_rng(ARRIVAL_SEED)
         # Game time not yet simulated, under one SIM_STEP; alpha is that as a fraction of a step.
         self._acc = 0.0
@@ -1129,7 +1173,10 @@ class TrafficSystem:
         if closed != self.closed:
             self.closed = closed
             self.arrivals.clear()
+            off_map = {id(entry[0]) for entry in self.edge_queue}
             for agent in self.agents:
+                if id(agent) in off_map:
+                    continue
                 agent.exit_dist = None
                 if closed:
                     agent.hidden = agent.hidden or self._inside(agent) or agent.gate_turns >= 2
@@ -1186,15 +1233,7 @@ class TrafficSystem:
     # Puts the agent at the start of chain (ending at gate), routed in through gate to somewhere on campus.
     def _place_arrival(self, agent, chain, inner, outside):
         steps = chain + [inner]
-        agent.route.clear()
-        agent.exit_dist, agent.region, agent.destination = None, None, None
-        agent._set_edge(steps[0], steps[1])
-        agent.s = 0.0
-        agent.dodge = agent.dodge_target = 0.0
-        agent.speed = agent.wait = agent.ghost = agent.alert = 0.0
-        agent.gate_turns = 0
-        agent.x, agent.z = agent._target()
-        agent.yaw = agent._heading
+        self._place_on(agent, steps[0], steps[1])
         comp_of, members = agent._planning()[1]
         campus = [n for n in members[comp_of[inner]] if n not in outside and n != inner]
         if campus:
@@ -1205,6 +1244,69 @@ class TrafficSystem:
             agent.route = deque(steps[2:])
         agent.hidden = False
         agent.snap()
+
+    # Puts the agent, still, at the start of the road from a to b, with no route.
+    @staticmethod
+    def _place_on(agent, a, b):
+        agent.route.clear()
+        agent.exit_dist, agent.region, agent.destination = None, None, None
+        agent.overtaking = None
+        agent.at_map_edge = False
+        agent._set_edge(a, b)
+        agent.s = 0.0
+        agent.dodge = agent.dodge_target = 0.0
+        agent.speed = agent.wait = agent.ghost = agent.alert = 0.0
+        agent.gate_turns = 0
+        agent.x, agent.z = agent._target()
+        agent.yaw = agent._heading
+
+    # An agent at a map-edge dead end drives off the map, or turns round if the player would see it go.
+    def _reach_map_edge(self, agent, player_xz):
+        agent.at_map_edge = False
+        if not self._far_from_player((agent.x, agent.z), player_xz):
+            agent.turn_around()
+            return
+        agent.hidden = True
+        agent.route.clear()
+        agent.exit_dist, agent.region, agent.destination = None, None, None
+        self.edge_queue.append((agent, agent.nxt, self.time))
+
+    # Brings the first agent that has been off the map long enough back in at another map edge.
+    def _update_edge_queue(self, dt, player_xz):
+        if not self.edge_queue:
+            return
+        self._edge_wait -= dt
+        if self._edge_wait > 0.0:
+            return
+        for _ in range(len(self.edge_queue)):
+            agent, left_by, left_at = self.edge_queue[0]
+            if self.time - left_at < EDGE_REENTER_DELAY:
+                return
+            entry = self._edge_entry(agent, left_by, player_xz)
+            if entry is None:
+                self.edge_queue.rotate(-1)
+                continue
+            self.edge_queue.popleft()
+            self._place_on(agent, entry, next(iter(agent.graph[entry])))
+            if self.closed or self.closing:
+                self._keep_outside(agent)
+            agent._pick_destination()
+            agent.hidden = False
+            agent.snap()
+            self._edge_wait = EDGE_ARRIVAL_INTERVAL
+            return
+
+    # A free map-edge node for agent to come in at, away from the one it left by if it can; None if none is.
+    def _edge_entry(self, agent, left_by, player_xz):
+        nodes = sorted(agent.edge_nodes)
+        others = [n for n in nodes if n != left_by]
+        if others:
+            nodes = others
+        for i in self.rng.permutation(len(nodes)):
+            node = nodes[i]
+            if self._far_from_player(node, player_xz) and self._clear_of_others(agent, node):
+                return node
+        return None
 
     # Brings the next overnight agent back through a gate, heading to somewhere on campus; False if none is free.
     def _release_arrival(self, player_xz):
@@ -1469,11 +1571,14 @@ class TrafficSystem:
         for signal in self.signals:
             signal.update(dt)
         self._update_arrivals(dt, player_xz)
+        self._update_edge_queue(dt, player_xz)
         if not (self.closed or self.closing):
             crowd = Crowd([a for a in self.agents if not a.hidden])
             for i, agent in enumerate(crowd):
                 agent.update(dt, crowd, player_circles, self.blockers, self.trees, crowd.cars, self.signal_at,
                              player_xz)
+                if agent.at_map_edge:
+                    self._reach_map_edge(agent, player_xz)
                 crowd.moved(i)
             return
         if self._closed_blockers is None:
@@ -1483,6 +1588,8 @@ class TrafficSystem:
             if agent.exit_dist is not None:
                 agent.update(dt, crowd, player_circles, self.blockers, self.trees, crowd.cars, self.signal_at,
                              player_xz)
+                if agent.at_map_edge:
+                    self._reach_map_edge(agent, player_xz)
                 crowd.moved(i)
                 if not self._inside(agent):
                     agent.exit_dist = None
@@ -1500,6 +1607,8 @@ class TrafficSystem:
                 agent.turn_around()
                 agent.gate_turns += 1
                 agent.hidden = agent.gate_turns >= 2
+            if agent.at_map_edge:
+                self._reach_map_edge(agent, player_xz)
             crowd.moved(i)
 
     def circles(self):
@@ -1570,12 +1679,16 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
     ped_graph = usable_graph(roads, PED_KINDS, blockers, bounds)
     cars = _spawn("car", car_graph, int(cfg["cars"]), rng, 14.0, avoid, cfg["car_speed"], car_lane,
                   1.0, 4.2, 1.5, 8)
+    car_edges = map_edge_nodes(roads, CAR_KINDS, car_graph, bounds)
     for car in cars:
         car.lane_for = car_lane
+        car.edge_nodes = car_edges
     peds = _spawn("ped", ped_graph, int(cfg["pedestrians"]), rng, 2.5, avoid, cfg["ped_speed"],
                   lambda a, b: 0.5, 0.3, 0.0, 1.8, 6)
     widths = edge_widths(roads, PED_KINDS, road_widths)
+    ped_edges = map_edge_nodes(roads, PED_KINDS, ped_graph, bounds)
     for ped in peds:
+        ped.edge_nodes = ped_edges
         ped.widths = widths
         ped.half_width = 0.5 * widths.get((ped.node, ped.nxt), DEFAULT_PATH_WIDTH)
     signals = place_signals(car_graph, kind_of, int(cfg["signals_max"]), rng) if cfg["signals"] else []
