@@ -70,6 +70,18 @@ JUNCTION_CLUSTER = 10.0
 RIGHT_SIDE_DOT = 0.3
 # Emergency braking (m/s²): a car that can still stop this hard gives way.
 JUNCTION_HARD_BRAKE = 2 * SIGNAL_BRAKE
+# Turns (radians) closer than this count as equal at a light.
+SIGNAL_TURN_MARGIN = 0.35
+# A car this close to the junction node (m) is in its way.
+JUNCTION_ENTRY = 3.0
+# A junction is only entered with this much room (m) past it beyond the car's length, free of cars
+# slower than EXIT_SLOW (m/s).
+EXIT_ROOM = 2.0
+EXIT_SLOW = 1.5
+# Slower than this (m/s) short of the junction, a car hands its pass back.
+GRANT_KEEP_SPEED = 0.2
+# Consecutive edges this far apart (cosine) make a U-turn.
+U_TURN_DOT = -0.8
 PED_CROSSING_SPEEDUP = 1.8
 EXIT_SPEEDUP = 2.0
 
@@ -249,6 +261,22 @@ class Crowd(list):
             self.car_grid.place(slot, agent.x, agent.z)
 
 
+# (distance along the polyline to the point nearest (x, z), distance from it).
+def _along_path(points, x, z):
+    best, best_along, run = math.inf, 0.0, 0.0
+    for (ax, az), (bx, bz) in zip(points, points[1:]):
+        vx, vz = bx - ax, bz - az
+        seg2 = vx * vx + vz * vz
+        t = 0.0 if seg2 < 1e-12 else max(0.0, min(1.0, ((x - ax) * vx + (z - az) * vz) / seg2))
+        cx, cz = ax + vx * t, az + vz * t
+        d = math.hypot(x - cx, z - cz)
+        seg = math.sqrt(seg2)
+        if d < best:
+            best, best_along = d, run + t * seg
+        run += seg
+    return best_along, best
+
+
 def _part(cx, cy, cz, sx, sy, sz, colour):
     size = np.array([sx, sy, sz], np.float32)
     u, v = _uv(colour)
@@ -365,6 +393,7 @@ class Agent:
         # Junctions this car has been let through, and when it first came up to each.
         self.granted = set()
         self.held = set()
+        self.ahead_legs = {}
         self.arrived = {}
         # The node this agent came from into node.
         self.came_from = node
@@ -458,11 +487,34 @@ class Agent:
         return self.graph, self.components
 
     def _pick_destination(self):
-        graph, (comp_of, members) = self._planning()
-        cid = comp_of.get(self.nxt)
-        if cid is None or len(members[cid]) < 2:
+        found = self._destination_path(self.nxt, self.node)
+        if found is not None:
+            self.destination, self.route = found[0], deque(found[1][1:])
+
+    # Plans on from the end of the route while less than length of it is left, so what lies just past
+    # its end (a junction, a turn) is known before the car gets there.
+    def _extend_route(self, length):
+        if self.exit_dist is not None:
             return
-        nodes, here, came_from = members[cid], self.nxt, self.node
+        if not self.route:
+            self._pick_destination()
+            return
+        if self._known_ahead(length) >= length:
+            return
+        here = self.route[-1]
+        came_from = self.route[-2] if len(self.route) > 1 else self.nxt
+        found = self._destination_path(here, came_from)
+        if found is not None:
+            self.destination = found[0]
+            self.route.extend(found[1][1:])
+
+    # (destination, path from here to it) for a new trip that does not start back towards came_from, or None.
+    def _destination_path(self, here, came_from):
+        graph, (comp_of, members) = self._planning()
+        cid = comp_of.get(here)
+        if cid is None or len(members[cid]) < 2:
+            return None
+        nodes = members[cid]
         can_go_on = any(n != came_from for n in graph[here])
         min_dist = ROUTE_MIN_DIST.get(self.kind, 40.0)
         fallback = None
@@ -478,10 +530,10 @@ class Agent:
             if can_go_on and len(path) > 1 and path[1] == came_from:
                 fallback = fallback or dest
                 continue
-            self.destination, self.route = dest, deque(path[1:])
-            return
+            return dest, path
         if fallback is not None:
-            self.plan_route(fallback)
+            return fallback, shortest_path(graph, here, fallback)
+        return None
 
     # Route from nxt to dest along the shortest path; it starts after nxt is reached.
     def plan_route(self, dest):
@@ -710,6 +762,9 @@ class Agent:
                     self.ghost, self.wait = GHOST_SECONDS, 0.0
         else:
             self.wait = 0.0
+        if 0.0 < self.ghost <= dt and blocked == "other" and self._blocker_forward < self.length:
+            # Still inside the one it went through: stay a ghost until clear of it, or both stay stuck.
+            self.ghost += dt
         self.ghost = max(0.0, self.ghost - dt)
 
         stopped = blocked == "player" or (blocked == "other" and self.ghost <= 0.0)
@@ -901,7 +956,8 @@ class Agent:
         x, z, base = self.x, self.z, gap + self.length / 2 + half_w
         if isinstance(others, Crowd):
             others = [others[i] for i in others.grid.query(x, z, base + others.max_reach)]
-        keeps_lane = self._keeps_lane()
+        # Not when about to turn back across into their lane.
+        keeps_lane = self._keeps_lane() and not (self.kind == "car" and self._turns_back(gap + self.length))
         for other in others:
             if other is self:
                 continue
@@ -915,14 +971,60 @@ class Agent:
             if dx > reach or -dx > reach or dz > reach or -dz > reach:
                 continue
             circles.extend((circle, other) for circle in other.circles())
+        path = self._path_ahead(gap + self.length / 2 + 1.5) if self.kind == "car" and record else None
         for (px, pz, r), other in circles:
-            dx, dz = px - self.x, pz - self.z
-            forward, lateral = dx * c + dz * s, -dx * s + dz * c
+            if path is not None:
+                forward, lateral = _along_path(path, px, pz)
+            else:
+                dx, dz = px - self.x, pz - self.z
+                forward, lateral = dx * c + dz * s, -dx * s + dz * c
             if 0.0 < forward < gap + r + self.length / 2 and abs(lateral) < half_w + r:
                 if record:
                     self._blocker, self._blocker_forward = other, forward
                 return "other"
         return None
+
+    # Its route turns back on itself within length.
+    def _turns_back(self, length):
+        prev_dir = self._dir
+        for prev, node, dist in self._upcoming(length):
+            if prev == self.node:
+                continue
+            dx, dz = node[0] - prev[0], node[1] - prev[1]
+            edge = math.hypot(dx, dz) or 1.0
+            ux, uz = dx / edge, dz / edge
+            if ux * prev_dir[0] + uz * prev_dir[1] < U_TURN_DOT:
+                return True
+            prev_dir = (ux, uz)
+            if dist - edge > length:
+                break
+        return False
+
+    # Polyline along the lane this car will drive, from where it is, at least length long:
+    # round bends and through junction clusters, where a straight look-ahead misses what is in the way.
+    def _path_ahead(self, length):
+        # Know where it goes next, so the look-ahead follows the turn it takes there.
+        self._extend_route(length)
+        off = (0.0 if self.lane_cut else self.lane) + self.dodge
+        legs = []
+        for prev, node, dist in self._upcoming(length):
+            dx, dz = node[0] - prev[0], node[1] - prev[1]
+            edge = math.hypot(dx, dz) or 1.0
+            legs.append((node, -dz / edge, dx / edge))
+            if dist >= length:
+                break
+        points = [(self.x, self.z)]
+        for i, (node, nx, nz) in enumerate(legs):
+            if i + 1 < len(legs):
+                # Corner: halfway between the two lanes' offsets, so a sharp turn does not overshoot it.
+                nx, nz = 0.5 * (nx + legs[i + 1][1]), 0.5 * (nz + legs[i + 1][2])
+            points.append((node[0] + nx * off, node[1] + nz * off))
+        covered = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(points, points[1:]))
+        if covered < length:
+            ux, uz = legs[-1][2], -legs[-1][1]
+            (bx, bz), rest = points[-1], length - covered
+            points.append((bx + ux * rest, bz + uz * rest))
+        return points
 
     def pose(self):
         if self.kind == "ped":
@@ -1176,13 +1278,14 @@ class TrafficSystem:
             graph = next((a.graph for a in self.cars), {})
             self._junctions = {
                 node: {leg: ROAD_RANK.get(self.kind_of.get((node, leg)), 1) for leg in legs}
-                for node, legs in graph.items() if len(legs) >= 3 and node not in self.signal_at}
+                for node, legs in graph.items() if len(legs) >= 3 or node in self.signal_at}
             nodes = list(self._junctions)
             self._nearby = {a: [b for b in nodes if b != a and math.hypot(a[0] - b[0], a[1] - b[1])
                                 < JUNCTION_CLUSTER] for a in nodes}
         return self._junctions
 
-    # Gives way at junctions without lights: sets each car's yield_limit (stop-line distance) or None.
+    # Gives way at junctions: sets each car's yield_limit (stop-line distance) or None. At a light only
+    # cars it lets through take part, as both legs of a phase have green at once.
     def _yield_pass(self):
         junctions = self._junction_map()
         cars = [a for a in self.cars if not a.hidden]
@@ -1192,25 +1295,36 @@ class TrafficSystem:
             return
         approaching, occupants = defaultdict(list), defaultdict(list)
         for car in cars:
+            car._extend_route(JUNCTION_APPROACH)
             ahead = {}
             for prev, node, dist in car._upcoming(JUNCTION_APPROACH):
-                if dist > JUNCTION_APPROACH or node in self.signal_at:
+                if dist > JUNCTION_APPROACH:
+                    break
+                if node in self.signal_at:
+                    # Not past a light; nor at it while the light holds it.
+                    if car._light_limit(self.signal_at) is None:
+                        ahead.setdefault(node, (prev, dist))
                     break
                 if node in junctions and node not in ahead:
                     ahead[node] = (prev, dist)
             # Through once it is past the box or has turned off before it.
+            # A pass is given back by a car that stops behind the line, queued, so it asks again.
             car.granted = {node for node in car.granted
-                           if node in ahead or (car.node == node and car.s < JUNCTION_BOX)}
+                           if (node in ahead and (car.speed > GRANT_KEEP_SPEED or ahead[node][1] < STOP_BACK))
+                           or (car.node == node and car.s < JUNCTION_BOX)}
             car.arrived = {node: car.arrived.get(node, self.time) for node in ahead}
             car.held &= set(ahead)
+            car.ahead_legs = {node: prev for node, (prev, _dist) in ahead.items()}
             for node in car.granted:
                 occupants[node].append(car)
             for node, (prev, dist) in ahead.items():
                 if node not in car.granted:
                     approaching[node].append((car, prev, dist))
         for node, entries in approaching.items():
-            holding = occupants[node] + [car for near in self._nearby.get(node, ()) for car in occupants[near]]
-            self._give_way(node, junctions[node], entries, holding)
+            # Through a neighbouring junction only while actually in it, not queued with a pass for it.
+            holding = occupants[node] + [car for near in self._nearby.get(node, ()) for car in occupants[near]
+                                         if math.hypot(car.x - near[0], car.z - near[1]) < JUNCTION_ENTRY]
+            self._give_way(node, junctions[node], entries, holding, node in self.signal_at)
 
     # (leg it comes in from, leg it leaves by or None) for a car crossing node.
     @staticmethod
@@ -1233,14 +1347,32 @@ class TrafficSystem:
         # Straight through in opposite directions: they pass each other.
         return not (a_out is not None and b_out is not None and a_out == b_in and b_out == a_in)
 
-    def _yields(self, node, legs, mine, theirs, waited_mine, waited_theirs):
+    # How far a movement turns at node, in radians (0 straight on), or None if its way out is unknown.
+    @staticmethod
+    def _turn(node, move):
+        came_in, way_out = move
+        if came_in is None or way_out is None:
+            return None
+        a = math.atan2(node[1] - came_in[1], node[0] - came_in[0])
+        b = math.atan2(way_out[1] - node[1], way_out[0] - node[0])
+        return abs((b - a + math.pi) % (2 * math.pi) - math.pi)
+
+    def _yields(self, node, legs, mine, theirs, waited_mine, waited_theirs, signalled=False):
         if waited_theirs > JUNCTION_MAX_WAIT >= waited_mine:
             return True
         if waited_mine > JUNCTION_MAX_WAIT:
             return False
-        rank_mine, rank_theirs = legs.get(mine[0], 1), legs.get(theirs[0], 1)
-        if rank_theirs != rank_mine:
-            return rank_theirs > rank_mine
+        if signalled:
+            # Both have green: turning across or into the other's way gives way to going on straighter.
+            turn_mine, turn_theirs = self._turn(node, mine), self._turn(node, theirs)
+            if turn_mine is not None and turn_theirs is not None and abs(turn_mine - turn_theirs) > SIGNAL_TURN_MARGIN:
+                return turn_mine > turn_theirs
+        else:
+            rank_mine, rank_theirs = legs.get(mine[0], 1), legs.get(theirs[0], 1)
+            if rank_theirs != rank_mine:
+                return rank_theirs > rank_mine
+        if mine[0] is None or theirs[0] is None:
+            return False
         hx, hz = node[0] - mine[0][0], node[1] - mine[0][1]
         length = math.hypot(hx, hz) or 1.0
         right = (-hz / length, hx / length)
@@ -1248,11 +1380,31 @@ class TrafficSystem:
         ulength = math.hypot(ux, uz) or 1.0
         return (ux * right[0] + uz * right[1]) / ulength > RIGHT_SIDE_DOT
 
-    def _give_way(self, node, legs, entries, occupants):
+    # Room for the car past node on its way out: no slow car there in the same direction, so going in
+    # would not leave it stuck across the junction.
+    def _exit_clear(self, node, car, way_out):
+        if way_out is None:
+            return True
+        dx, dz = way_out[0] - node[0], way_out[1] - node[1]
+        edge = math.hypot(dx, dz) or 1.0
+        ux, uz = dx / edge, dz / edge
+        room = min(edge, car.length + EXIT_ROOM)
+        for other in self.cars:
+            if other is car or other.hidden or other.speed > EXIT_SLOW:
+                continue
+            ox, oz = other.x - node[0], other.z - node[1]
+            along, side = ox * ux + oz * uz, -ox * uz + oz * ux
+            if 0.0 < along < room + other.length / 2 and 0.0 < side < 2 * car.lane_for(node, way_out) + 0.5 \
+                    and math.cos(other.yaw - math.atan2(uz, ux)) > 0.5:
+                return False
+        return True
+
+    def _give_way(self, node, legs, entries, occupants, signalled=False):
         moves = {id(car): self._movement(car, node, car.came_from if car.node == node else prev)
                  for car, prev, _dist in entries}
         for car in occupants:
-            moves[id(car)] = self._movement(car, node, car.came_from if car.node == node else None)
+            moves[id(car)] = self._movement(car, node, car.came_from if car.node == node
+                                            else car.ahead_legs.get(node))
         # Only the front car of each leg asks; the ones behind queue up behind it.
         front = {}
         for car, prev, dist in sorted(entries, key=lambda e: e[2]):
@@ -1265,10 +1417,12 @@ class TrafficSystem:
             return self.time - car.arrived.get(node, self.time)
 
         def free(car):
-            # A car stuck in the box must not hold the others for ever.
-            if waited(car) > 2 * JUNCTION_MAX_WAIT:
-                return True
-            return not any(self._conflict(moves[id(car)], moves[id(o)]) for o in granted)
+            if not self._exit_clear(node, car, moves[id(car)][1]):
+                return False
+            came_in = moves[id(car)][0]
+            # Through already and driving off down the road this one comes in on: the other lane.
+            return not any(self._conflict(moves[id(car)], moves[id(o)]) for o in granted
+                           if not (o.node == node and o.nxt == came_in))
 
         def blocked_by_priority(car):
             for other, _prev, other_dist in contenders:
@@ -1276,7 +1430,7 @@ class TrafficSystem:
                     continue
                 if not self._conflict(moves[id(car)], moves[id(other)]):
                     continue
-                if self._yields(node, legs, moves[id(car)], moves[id(other)], waited(car), waited(other)):
+                if self._yields(node, legs, moves[id(car)], moves[id(other)], waited(car), waited(other), signalled):
                     return True
             return False
 
@@ -1287,18 +1441,19 @@ class TrafficSystem:
 
         undecided = []
         for car, prev, dist in sorted(contenders, key=lambda e: e[2]):
-            to_line = dist - STOP_BACK
-            # Too close to stop before the line: it goes, and the others wait for it.
-            # Once held at the line it stays able to stop there: the limit clamps its advance.
-            committed = node not in car.held and to_line < min(COMMIT_DIST, car.speed ** 2 / (2.0 * JUNCTION_HARD_BRAKE))
+            # Too fast to stop short of the junction: it goes, and the others wait for it. Rolling off a
+            # stop line is not that. Once held it stays able to stop: the limit clamps its advance.
+            room = dist - JUNCTION_ENTRY
+            committed = node not in car.held and room < min(COMMIT_DIST, car.speed ** 2 / (2.0 * JUNCTION_HARD_BRAKE))
             if committed or (free(car) and not blocked_by_priority(car)):
                 car.granted.add(node)
                 granted.append(car)
             else:
                 undecided.append((car, dist))
-        if undecided and not granted:
+        ready = [e for e in undecided if self._exit_clear(node, e[0], moves[id(e[0])][1])]
+        if ready and not granted:
             # Everyone gives way to someone: the one waiting longest goes.
-            car, dist = max(undecided, key=lambda e: waited(e[0]))
+            car, dist = max(ready, key=lambda e: waited(e[0]))
             car.granted.add(node)
             granted.append(car)
             undecided.remove((car, dist))

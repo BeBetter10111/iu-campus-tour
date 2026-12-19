@@ -205,3 +205,48 @@ def test_four_way_tie_clears_one_at_a_time():
 
     _run(ts, 30.0, watch)
     assert len(through) == 4
+
+
+LIT = [{"kind": "tertiary", "points": [[-100, 0], [0, 0], [100, 0]]},
+       {"kind": "tertiary", "points": [[0, -100], [0, 0], [0, 100]]}]
+
+
+def _lit_cross(cars):
+    ts = T.build_traffic(LIT, [], {"pedestrians": 0, "cars": cars, "signals_max": 1}, seed=3)
+    signal = ts.signals[0]
+    # Start of the east-west green, with all of it still to come.
+    step = 0
+    while not (signal.state((-100.0, 0.0)) == "green" and signal.state((0.0, 100.0)) == "red"):
+        step += 1
+        signal.t = step * 0.1
+    return ts
+
+
+def test_turning_across_gives_way_to_oncoming_at_a_green():
+    ts = _lit_cross(2)
+    turner, oncoming = ts.agents
+    # Heading +x the right is +z, so turning to -z crosses the oncoming lane.
+    _place(turner, (-100.0, 0.0), CENTRE, 85.0, route=[(0.0, -100.0)])
+    _place(oncoming, (100.0, 0.0), CENTRE, 85.0, route=[(-100.0, 0.0)])
+    order = []
+
+    def watch():
+        for car in (turner, oncoming):
+            if car.node == CENTRE and car not in order:
+                order.append(car)
+
+    _run(ts, 10.0, watch)
+    assert order == [oncoming, turner]
+
+
+def test_junction_is_not_entered_until_its_exit_is_clear():
+    ts = _system(CROSS, 2)
+    car, stuck = ts.agents
+    # Far enough out that braking for it alone would leave the car standing in the junction.
+    _park(stuck, CENTRE, (100.0, 0.0), 6.0)
+    _place(car, (-100.0, 0.0), CENTRE, 80.0, route=[(100.0, 0.0)])
+    _run(ts, 8.0)
+    assert car.node == (-100.0, 0.0) and car.s < 100.0 - T.STOP_BACK + 0.5
+    stuck.base_speed = 6.0
+    _run(ts, 10.0)
+    assert car.node == CENTRE or car.node == (100.0, 0.0)
