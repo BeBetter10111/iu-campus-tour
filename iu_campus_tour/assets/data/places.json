@@ -58,6 +58,35 @@
      "details": [
        "Laboratory building just north of A2, on the north road.",
        "Next to Motorbike Park 1 on the campus parking map."
+     ]},
+    {"key": "8", "short": "Library block", "name_vi": "Library block", "name_en": "Library block",
+     "info": "Library - west block joining A1 and A2", "at": [-101.7, -7.9], "radius": 15,
+     "floors": 7,
+     "details": [
+       "West connecting block of Area A, between A1 to the south and A2 to the north.",
+       "The library sits in this block.",
+       "Mapped in OpenStreetMap as a university building."
+     ]},
+    {"key": "9", "short": "East block", "name_vi": "East block", "name_en": "East block",
+     "info": "East block between A1 and A2", "at": [-26.3, -3.5], "radius": 11,
+     "floors": 4,
+     "details": [
+       "Closes the east end of the courtyard between A1 and A2.",
+       "Mapped in OpenStreetMap as a university building."
+     ]},
+    {"key": "10", "short": "West school building", "name_vi": "West school building",
+     "name_en": "West school building",
+     "info": "School building west of the canteen", "at": [-181.0, 12.4], "radius": 15,
+     "details": [
+       "Just west of the IU Canteen, on the west side of the campus.",
+       "Mapped in OpenStreetMap as a school building."
+     ]},
+    {"key": "11", "short": "Far west school building", "name_vi": "Far west school building",
+     "name_en": "Far west school building",
+     "info": "School building at the west edge of the campus", "at": [-195.5, -7.7], "radius": 12,
+     "details": [
+       "North-west of the West school building, the furthest building west on the campus.",
+       "Mapped in OpenStreetMap as a school building."
      ]}
   ]
 }
