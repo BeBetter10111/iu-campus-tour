@@ -275,18 +275,50 @@ def _count_turns(monkeypatch):
     return turns
 
 
-def test_lane_clipping_a_building_drops_to_centre_line_instead_of_turning(monkeypatch):
+# The 1.6 m lane at z=+1.6 (right of +x travel) runs into this box; a 1.05 m lane clears it.
+SQUEEZE_BOX = rings_to_edges([[(20, 1.1), (30, 1.1), (30, 5), (20, 5)]])
+SQUEEZE_ROAD = [{"kind": "service", "points": [[0, 0], [60, 0]]}]
+
+
+def test_lane_clipping_a_building_squeezes_but_stays_right_of_centre(monkeypatch):
     turns = _count_turns(monkeypatch)
     graph = {(0.0, 0.0): {(60.0, 0.0): 60.0}, (60.0, 0.0): {(0.0, 0.0): 60.0}}
-    # Centre line z=0 is clear; the 1.6 m lane at z=+1.6 runs into this box.
-    box = rings_to_edges([[(20, 0.8), (30, 0.8), (30, 5), (20, 5)]])
     car = T.Agent("car", graph, np.random.default_rng(0), (0.0, 0.0), (60.0, 0.0), 6.0, 1.6, 1.0, 4.2, 1.5, 0)
+    assert not hasattr(car, "lane_cut")
     furthest = 0.0
     for _ in range(200):
-        car.update(0.05, [car], None, [box])
+        car.update(0.05, [car], None, [SQUEEZE_BOX])
         furthest = max(furthest, car.x)
-        assert not point_in_edges(car.x, car.z, box)
+        assert not point_in_edges(car.x, car.z, SQUEEZE_BOX)
+        assert car.lane >= T.LANE_MIN - 1e-9
     assert not turns and furthest > 35.0
+
+
+def test_lane_beside_a_building_is_narrowed_ahead_of_time():
+    ts = T.build_traffic(SQUEEZE_ROAD, [SQUEEZE_BOX], {"cars": 1, "pedestrians": 0}, seed=1)
+    lane_for = ts.cars[0].lane_for
+    squeezed, other_way = lane_for((0.0, 0.0), (60.0, 0.0)), lane_for((60.0, 0.0), (0.0, 0.0))
+    assert T.LANE_MIN <= squeezed < 1.1 and other_way == 0.25 * T.ROAD_WIDTH["service"]
+
+
+def test_oncoming_cars_pass_beside_a_building_without_stopping():
+    ts = T.build_traffic(SQUEEZE_ROAD, [SQUEEZE_BOX], {"cars": 1, "pedestrians": 0}, seed=1)
+    graph, lane_for = ts.cars[0].graph, ts.cars[0].lane_for
+    a, b = (0.0, 0.0), (60.0, 0.0)
+    east = T.Agent("car", graph, np.random.default_rng(0), a, b, 6.0, lane_for(a, b), 1.0, 4.2, 1.5, 0)
+    west = T.Agent("car", graph, np.random.default_rng(1), b, a, 6.0, lane_for(b, a), 1.0, 4.2, 1.5, 0)
+    east.s = west.s = 5.0
+    for car in (east, west):
+        car.lane_for = lane_for
+        car.speed = 6.0
+    slowest = math.inf
+    for _ in range(120):
+        for car in (east, west):
+            car.update(0.05, [east, west], None, [SQUEEZE_BOX])
+            assert car._keeps_lane()
+        slowest = min(slowest, east.speed, west.speed)
+    # They have passed each other, still moving.
+    assert east.x > west.x and slowest > 2.0
 
 
 # A 40 m campus square, an outside loop south of it, and one gate road running north into it.

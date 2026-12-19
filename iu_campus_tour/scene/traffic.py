@@ -15,6 +15,10 @@ CAR_KINDS = {"service", "residential", "tertiary", "tertiary_link", "unclassifie
 PED_KINDS = {"footway", "path", "pedestrian", "cycleway", "track", "service"}
 # A car keeps this far (metres) right of the centre line, a quarter of the road's width at most.
 LANE_MAX = 1.6
+# Narrowest lane (metres right of centre) a car squeezes to beside a building; above the 0.8 m
+# that _keeps_lane needs, so oncoming cars still pass.
+LANE_MIN = 0.85
+LANE_SQUEEZE_STEP = 0.05
 # Sideways speed (m/s) when the lane changes: onto a road of another width, or to overtake.
 LANE_SHIFT_RATE = 1.2
 
@@ -206,6 +210,15 @@ def _near(blockers, x, z, margin=0.0):
 
 def _hits(blockers, x, z):
     return any(point_in_edges(x, z, edges) for edges in _near(blockers, x, z))
+
+
+# The line off metres right of a -> b runs clear of every blocker.
+def _lane_clear(a, b, off, blockers, step=0.5):
+    dx, dz = b[0] - a[0], b[1] - a[1]
+    length = math.hypot(dx, dz) or 1.0
+    rx, rz = -dz / length * off, dx / length * off
+    n = max(2, int(length / step) + 1)
+    return not any(_hits(blockers, a[0] + dx * t + rx, a[1] + dz * t + rz) for t in np.linspace(0.0, 1.0, n))
 
 
 # Agent indices bucketed by grid cell; query returns a sorted superset of those within a square.
@@ -406,8 +419,6 @@ class Agent:
         self.destination = None
         self.components = None
         self.at_light = False
-        # Drive on the centre line for the rest of this edge: the lane offset ran into a building.
-        self.lane_cut = False
         # While set, (graph, components) that route planning keeps to, e.g. off campus at night.
         self.region = None
         # (a, b) -> lane offset on that edge; None keeps the spawn lane (pedestrians).
@@ -460,7 +471,6 @@ class Agent:
         self._edge_len = max(math.hypot(dx, dz), 1e-6)
         self._dir = (dx / self._edge_len, dz / self._edge_len)
         self._heading = math.atan2(dz, dx)
-        self.lane_cut = False
         if self.widths is not None:
             self.half_width = 0.5 * self.widths.get((a, b), DEFAULT_PATH_WIDTH)
         if self.lane_for is not None:
@@ -471,7 +481,7 @@ class Agent:
         return (self.node[0] + dx * self.s - dz * off, self.node[1] + dz * self.s + dx * off)
 
     def _target(self):
-        return self._lateral_point((0.0 if self.lane_cut else self.lane) + self.dodge)
+        return self._lateral_point(self.lane + self.dodge)
 
     def circles(self):
         if self.length <= 2 * self.radius + 0.1:
@@ -840,18 +850,33 @@ class Agent:
             a, b = self.nxt, self._choose_next()
             self._set_edge(a, b)
 
+        if self._lane_hits(blockers):
+            # Step back from the dodge, then squeeze the lane, never past LANE_MIN onto the centre line;
+            # reverse only if even that is blocked.
+            self.dodge = self.dodge_target = 0.0
+            if self._lane_hits(blockers):
+                lane, sign = self.lane, (1.0 if self.lane >= 0.0 else -1.0)
+                off = abs(lane) - LANE_SQUEEZE_STEP
+                while off >= LANE_MIN - 1e-9:
+                    self.lane = sign * off
+                    if not self._lane_hits(blockers):
+                        break
+                    off -= LANE_SQUEEZE_STEP
+                else:
+                    self.lane = lane
+                    self.turn_around()
+        self._settle(dt, *self._target())
+
+    # The lane point here, or for a car the one at its nose, is inside a blocker.
+    def _lane_hits(self, blockers):
         tx, tz = self._target()
         if _hits(blockers, tx, tz):
-            # Step back from the dodge, then the lane, to the centre line; reverse only if even that is blocked.
-            self.dodge = self.dodge_target = 0.0
-            tx, tz = self._target()
-            if _hits(blockers, tx, tz):
-                self.lane_cut = True
-                tx, tz = self._target()
-                if _hits(blockers, tx, tz):
-                    self.turn_around()
-                    tx, tz = self._target()
-        self._settle(dt, tx, tz)
+            return True
+        if self.kind != "car":
+            return False
+        ahead = min(self.s + self.length / 2 + 1.0, self._edge_len)
+        (dx, dz), off = self._dir, self.lane + self.dodge
+        return _hits(blockers, self.node[0] + dx * ahead - dz * off, self.node[1] + dz * ahead + dx * off)
 
     def _settle(self, dt, tx=None, tz=None):
         if tx is None:
@@ -869,9 +894,9 @@ class Agent:
         dx, dz = x - self.x, z - self.z
         return dx * c + dz * s, -dx * s + dz * c
 
-    # A car in the right-hand half of its road: not passing, not squeezed onto the centre line.
+    # A car in the right-hand half of its road, not passing.
     def _keeps_lane(self):
-        return self.kind == "car" and self.overtaking is None and not self.lane_cut and self.lane > 0.8
+        return self.kind == "car" and self.overtaking is None and self.lane > 0.8
 
     def _road_lane(self):
         return self.lane_for(self.node, self.nxt) if self.lane_for is not None else abs(self.lane)
@@ -1046,7 +1071,7 @@ class Agent:
     def _path_ahead(self, length):
         # Know where it goes next, so the look-ahead follows the turn it takes there.
         self._extend_route(length)
-        off = (0.0 if self.lane_cut else self.lane) + self.dodge
+        off = self.lane + self.dodge
         legs = []
         for prev, node, dist in self._upcoming(length):
             dx, dz = node[0] - prev[0], node[1] - prev[1]
@@ -1673,8 +1698,17 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
 
     width_of = {**ROAD_WIDTH, **{k: float(v) for k, v in (road_widths or {}).items()}}
 
+    lane_blockers = blockers if isinstance(blockers, Blockers) else Blockers(blockers)
+    lanes = {}
+
+    # Widest lane on a -> b, down to LANE_MIN, that clears every building alongside.
     def car_lane(a, b):
-        return min(LANE_MAX, 0.25 * width_of.get(kind_of.get((a, b), "service"), ROAD_WIDTH["service"]))
+        if (a, b) not in lanes:
+            lane = min(LANE_MAX, 0.25 * width_of.get(kind_of.get((a, b), "service"), ROAD_WIDTH["service"]))
+            while lane > LANE_MIN and not _lane_clear(a, b, lane, lane_blockers):
+                lane = max(LANE_MIN, lane - LANE_SQUEEZE_STEP)
+            lanes[(a, b)] = lane
+        return lanes[(a, b)]
 
     ped_graph = usable_graph(roads, PED_KINDS, blockers, bounds)
     cars = _spawn("car", car_graph, int(cfg["cars"]), rng, 14.0, avoid, cfg["car_speed"], car_lane,
