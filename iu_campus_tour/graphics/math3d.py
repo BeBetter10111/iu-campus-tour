@@ -69,3 +69,27 @@ def orthographic(left, right, bottom, top, near, far):
     m[1, 3] = -(top + bottom) / (top - bottom)
     m[2, 3] = -(far + near) / (far - near)
     return m
+
+
+# Rows are (a, b, c, d) with a*x + b*y + c*z + d >= 0 inside: left, right, bottom, top, near, far.
+def frustum_planes(view_projection):
+    m = np.asarray(view_projection, dtype=F32)
+    planes = np.array([m[3] + m[0], m[3] - m[0],
+                       m[3] + m[1], m[3] - m[1],
+                       m[3] + m[2], m[3] - m[2]], dtype=F32)
+    return planes / np.linalg.norm(planes[:, :3], axis=1, keepdims=True)
+
+
+def boxes_in_frustum(planes, centers, half_extents):
+    normals, offsets = planes[:, :3], planes[:, 3]
+    # Distance of each box's most-inside corner to each plane; one negative distance means fully outside.
+    reach = half_extents @ np.abs(normals).T
+    return np.all(centers @ normals.T + offsets + reach >= 0.0, axis=1)
+
+
+def rotate_z(angle):
+    c, s = np.cos(angle), np.sin(angle)
+    m = np.identity(4, dtype=F32)
+    m[0, 0], m[0, 1] = c, -s
+    m[1, 0], m[1, 1] = s, c
+    return m

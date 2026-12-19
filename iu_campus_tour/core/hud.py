@@ -81,12 +81,19 @@ class MenuUI:
     TITLE = "IU CAMPUS VIRTUAL TOUR"
     GAP = 14
     BUTTON_MIN_SIZE = (520, 58)
+    BUTTON_FONT_SIZE = 26
     BUTTON_BG = (0, 0, 0, 150)
+    SELECTED_BG = (40, 90, 150, 210)
 
-    def __init__(self, overlay):
+    def __init__(self, overlay, title=None, button_size=None, font_size=None, gap=None):
         self.overlay = overlay
+        self.title = title or self.TITLE
+        self.button_size = button_size or self.BUTTON_MIN_SIZE
+        self.font_size = font_size or self.BUTTON_FONT_SIZE
+        self.gap = self.GAP if gap is None else gap
         self.items = []
         self.rects = []
+        self.selected = None
         self.footer = ""
         self._title = CachedText(overlay)
         self._footer = CachedText(overlay)
@@ -98,30 +105,35 @@ class MenuUI:
             self._buttons.append(CachedText(self.overlay))
 
     def hit(self, x, y):
-        for (rx, ry, rw, rh), (item_id, _) in zip(self.rects, self.items):
+        index = self.hit_index(x, y)
+        return None if index is None else self.items[index][0]
+
+    def hit_index(self, x, y):
+        for index, ((rx, ry, rw, rh), _) in enumerate(zip(self.rects, self.items)):
             if rx <= x <= rx + rw and ry <= y <= ry + rh:
-                return item_id
+                return index
         return None
 
     def draw(self, w, h):
         overlay = self.overlay
-        title = self._title.get([self.TITLE],
+        title = self._title.get([self.title],
                                 font_size=24, pad=22, align="center", min_size=(520, 0),
                                 colors=((255, 255, 255), (200, 220, 255)))
         footer = self._footer.get([self.footer],
                                   title=False, font_size=18, pad=10, align="center",
                                   bg=(0, 0, 0, 0), colors=((230, 230, 230),))
         buttons = []
-        for cache, (_, label) in zip(self._buttons, self.items):
-            buttons.append(cache.get([label], title=False, font_size=26, pad=14, align="center",
-                                     min_size=self.BUTTON_MIN_SIZE, bg=self.BUTTON_BG))
+        for i, (cache, (_, label)) in enumerate(zip(self._buttons, self.items)):
+            bg = self.SELECTED_BG if i == self.selected else self.BUTTON_BG
+            buttons.append(cache.get([label], title=False, font_size=self.font_size, pad=10, align="center",
+                                     min_size=self.button_size, bg=bg))
 
         heights = [title.height] + [button.height for button in buttons] + [footer.height]
-        total = sum(heights) + self.GAP * (len(heights) - 1)
+        total = sum(heights) + self.gap * (len(heights) - 1)
         centers, y = [], -total / 2
         for height in heights:
             centers.append(y + height / 2)
-            y += height + self.GAP
+            y += height + self.gap
 
         overlay.draw_at(title, w, h, anchor="center", offset=(0, centers[0]))
         self.rects = []

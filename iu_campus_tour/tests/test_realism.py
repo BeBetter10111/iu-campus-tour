@@ -50,16 +50,33 @@ STREET = {"kind": "tertiary", "points": [[-50, 0], [50, 0]]}
 
 def test_crossing_where_footway_crosses_street():
     walk = {"kind": "footway", "points": [[0, -20], [0, 20]]}
-    quads = find_crossings([STREET, walk], WIDTHS, {"tertiary"}, {"footway"})
-    assert len(quads) == 1
-    xs = [c[0] for c in quads[0]]
-    zs = [c[1] for c in quads[0]]
+    crossings = find_crossings([STREET, walk], WIDTHS, {"tertiary"}, {"footway"})
+    assert len(crossings) == 1
+    quad = crossings[0]["quad"]
+    xs = [c[0] for c in quad]
+    zs = [c[1] for c in quad]
     assert max(zs) - min(zs) < 8.0 and max(xs) - min(xs) == 3.0
+    assert crossings[0]["at"] == (0.0, 0.0) and crossings[0]["half_width"] == 4.0
 
 
 def test_no_crossing_for_footway_ending_at_street():
     walk = {"kind": "footway", "points": [[0, -20], [0, 0]]}
     assert find_crossings([STREET, walk], WIDTHS, {"tertiary"}, {"footway"}) == []
+
+
+def test_crossing_where_two_footways_meet_at_a_street_node():
+    south = {"kind": "footway", "points": [[10, -20], [10, 0]]}
+    north = {"kind": "footway", "points": [[10, 0], [10, 20]]}
+    street = {"kind": "tertiary", "points": [[-50, 0], [10, 0], [50, 0]]}
+    crossings = find_crossings([street, south, north], WIDTHS, {"tertiary"}, {"footway"})
+    assert [c["at"] for c in crossings] == [(10.0, 0.0)]
+
+
+def test_no_crossing_where_walkers_on_a_service_road_meet_another():
+    lane = {"kind": "service", "points": [[0, -20], [0, 20]]}
+    other = {"kind": "service", "points": [[-20, 0], [20, 0]]}
+    widths = {"service": 5.5}
+    assert find_crossings([lane, other], widths, {"service"}, {"service", "footway"}) == []
 
 
 def _tour(clear=None):
@@ -119,9 +136,13 @@ def test_blocked_precheck_matches_full_check():
     def full(self):
         gap = 5.0 + self.speed * 0.8 if self.kind == "car" else 1.8
         half_w = 1.25 if self.kind == "car" else 0.55
-        c, s = np.cos(self.yaw), np.sin(self.yaw)
+        yaw = self._heading if self.kind == "car" else self.yaw
+        c, s = np.cos(yaw), np.sin(yaw)
         for o in agents:
             if o is self:
+                continue
+            if self._keeps_lane() and o.kind == "car" and o._keeps_lane() \
+                    and np.cos(o._heading - self._heading) < -0.5:
                 continue
             for px, pz, r in o.circles():
                 dx, dz = px - self.x, pz - self.z
@@ -131,7 +152,7 @@ def test_blocked_precheck_matches_full_check():
         return False
 
     for a in agents:
-        assert a._blocked(agents, None) == full(a)
+        assert (a._blocked(agents, None) == "other") == full(a)
 
 
 def test_blockers_bbox_filter_keeps_point_tests_exact():
@@ -139,3 +160,16 @@ def test_blockers_bbox_filter_keeps_point_tests_exact():
     b = T.Blockers([sq])
     assert len(T._near(b, 5, 5)) == 1 and len(T._near(b, 30, 5)) == 0
     assert len(T._near(b, 10.4, 5, margin=0.5)) == 1
+
+
+def test_crosswalk_at_a_four_way_junction_is_set_back_from_it():
+    street = {"kind": "tertiary", "points": [[-50, 0], [0, 0], [50, 0]]}
+    lane = {"kind": "service", "points": [[0, -50], [0, 0], [0, 50]]}
+    widths = {"tertiary": 8.0, "service": 5.5}
+    crossings = find_crossings([street, lane], widths, {"tertiary", "service"}, {"service"})
+    assert len(crossings) == 1
+    crossing = crossings[0]
+    # Clear of the service road's edge by the setback, stripes and all.
+    x, z = crossing["at"]
+    assert abs(z) < 1e-6 and abs(abs(x) - (2.75 + 1.0 + 1.5)) < 1e-6
+    assert crossing["from"] == (0.0, 0.0) and crossing["dir"] in ((1.0, 0.0), (-1.0, 0.0))

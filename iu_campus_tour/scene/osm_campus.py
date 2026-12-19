@@ -11,26 +11,45 @@ from graphics.mesh import Mesh, create_box
 from graphics.procedural_textures import (facade_texture, window_layout, ground_texture as make_ground_texture,
                                           vegetation_textures,
                                           FLOOR_H, TILE_W, GRASS_TILE, ASPHALT_TILE, PAVING_TILE,
-                                          CONCRETE_TILE)
-from graphics.roads import polyline_strip, polygon_flat, merge_meshes
+                                          CONCRETE_TILE, MARKED_TILE, GRAVEL_TILE)
+from graphics.roads import polyline_strip, polygon_flat, merge_meshes, quad_flat
 from graphics.stairs import Stair, stairs_mesh
 from graphics.vegetation import build_plants
 from scene.data import load_json
-from scene.extras import Airplane, add_street_lamps, place_lamps
+from scene.tour_stops import load_tour_stops, stop_waypoints
+from scene.airplane import Airplane
 from scene.geometry2d import rings_to_edges, circle_hits_rings
 from scene.landscape import Constraints, generate_vegetation
-from scene.road_cleanup import apply_road_edits, clip_roads_to_buildings
+from scene.road_cleanup import apply_road_edits, clip_roads_to_buildings, find_crossings
 from scene.scene import Scene, SceneObject
-from scene.traffic import roof_columns
+from scene.street_lamps import add_street_lamps, place_lamps
+from scene.traffic import PED_KINDS, roof_columns
 
 DATA_DIR = config.DATA_DIR
 ROAD_Y = 0.030
 ROAD_WIDTHS = {"tertiary": 8.5, "tertiary_link": 5.5, "residential": 6.5, "unclassified": 5.5, "service": 5.5,
-               "track": 3.5, "cycleway": 3.0, "pedestrian": 4.5, "footway": 2.8, "path": 2.2}
-ROAD_STYLE = {kind: ("asphalt", width, ROAD_Y, ASPHALT_TILE, False) for kind, width in ROAD_WIDTHS.items()}
+               "track": 3.5, "cycleway": 3.0, "pedestrian": 4.5, "footway": 2.8, "path": 2.2,
+               "platform": 3.0}
+# Just under car roads (and their 0-0.002 jitter) so roads cover footways where they cross.
+FOOT_Y = ROAD_Y - 0.003
+_MARKED = ("asphalt_marked", MARKED_TILE, True, ROAD_Y)
+_PLAIN = ("asphalt", ASPHALT_TILE, False, ROAD_Y)
+_PAVED = ("paving", PAVING_TILE, False, FOOT_Y)
+_GRAVEL = ("gravel", GRAVEL_TILE, False, FOOT_Y)
+# kind -> (texture, tile, full_width, y)
+ROAD_LOOKS = {"tertiary": _MARKED, "residential": _MARKED, "unclassified": _MARKED,
+              "tertiary_link": _PLAIN, "service": _PLAIN,
+              "footway": _PAVED, "pedestrian": _PAVED, "platform": _PAVED,
+              "cycleway": ("cycleway", ASPHALT_TILE, False, FOOT_Y),
+              "path": _GRAVEL, "track": _GRAVEL}
+ROAD_STYLE = {kind: (ROAD_LOOKS[kind][0], width, ROAD_LOOKS[kind][3], ROAD_LOOKS[kind][1], ROAD_LOOKS[kind][2])
+              for kind, width in ROAD_WIDTHS.items()}
 VEHICLE_KINDS = {"tertiary", "tertiary_link", "residential", "unclassified", "service"}
-GATE_KINDS = VEHICLE_KINDS
+# Every road or footpath crossing the boundary is a gate; bus platforms are not paths.
+GATE_KINDS = set(ROAD_WIDTHS) - {"platform"}
 
+# Above car roads and their 0-0.002 jitter.
+CROSSWALK_Y = ROAD_Y + 0.004
 PARKING_Y = 0.026
 ASPHALT_AREA_Y = 0.028
 PAVED_Y = 0.070
@@ -190,6 +209,9 @@ def add_ground_layers(scene, data, bounds, styles=None, extra_concrete=(), extra
         dy = 0.001 * (k % 3)
         closed = len(pts) > 3 and pts[0] == pts[-1]
         add(tex_kind, polyline_strip(pts, width, y + dy, tile, full_width=full_width, closed=closed))
+    widths = {kind: style[1] for kind, style in styles.items()}
+    for crossing in find_crossings(roads, widths, VEHICLE_KINDS, PED_KINDS):
+        add("crossing", quad_flat(crossing["quad"], CROSSWALK_Y), counted=False)
 
     osm_parking = [pk["ring"] for pk in data.get("parking", []) if _inside(pk["ring"], bounds)]
     for ring in osm_parking + list(extra_concrete):
@@ -367,9 +389,9 @@ def _add_doors(st, geo, acc):
 
 def _add_parking(scene, p, report, roof_tex):
     if p.get("fence", True):
-        fence, boxes, _ = fence_for_polygon(p["polygon"], p.get("gates"))
+        fence, shapes, _ = fence_for_polygon(p["polygon"], p.get("gates"))
         obj = _obj(fence, facade_texture("fence"), **FENCE_LOOK)
-        obj.collider_boxes = boxes
+        obj.collider_shapes = shapes
         scene.add(obj)
     if not p.get("roof"):
         return
@@ -440,9 +462,9 @@ def _add_paving(scene, data, landscape, styles, acc, all_pts, extra_concrete, ex
             benches += place_benches(area["polygon"], int(bench_spec["count"]),
                                      float(bench_spec.get("min_spacing", 9.0)), avoid, rng)
     if benches:
-        mesh, boxes = benches_mesh(benches)
+        mesh, shapes = benches_mesh(benches)
         obj = _obj(mesh, facade_texture("stone"), specular=0.08, shininess=16.0)
-        obj.collider_boxes = boxes
+        obj.collider_shapes = shapes
         scene.add(obj)
         scene.benches = benches
     acc.asphalt = asphalt
@@ -457,23 +479,24 @@ def _add_campus_fence(scene, data, landscape, styles, report):
     gates = [dict(g) for g in boundary.get("gates", [])]
     if boundary.get("auto_gates", True):
         gates += gates_from_roads(ring, data.get("roads", []), styles, kinds=GATE_KINDS)
-    (solid_mesh, bar_mesh), boxes, _ = perimeter_fence(
+    (solid_mesh, bar_mesh), shapes, _ = perimeter_fence(
         ring, gates, height=float(boundary.get("height", PERIMETER_HEIGHT)))
     for mesh, tex, look in ((solid_mesh, "stone", dict(specular=0.10, shininess=24.0)),
                             (bar_mesh, "fence", dict(specular=0.22, shininess=32.0))):
         obj = _obj(mesh, facade_texture(tex), **look)
-        obj.collider_boxes = boxes
         scene.add(obj)
+    # One set of colliders for the whole fence, not one per mesh.
+    obj.collider_shapes = shapes
 
 
 def _config_tour_specs():
-    cfg_points = getattr(config, "TOUR_WAYPOINTS", None)
-    if not (cfg_points and len(cfg_points) >= 3):
+    eye_height, stops = load_tour_stops()
+    if len(stops) < 3:
         return None, None
-    stop_names = list(getattr(config, "TOUR_STOP_NAMES", []) or [])
-    names = [stop_names[i] if i < len(stop_names) else f"Waypoint {i + 1}" for i in range(len(cfg_points))]
+    names = [stop.get("name") or f"Waypoint {i + 1}" for i, stop in enumerate(stops)]
+    cfg_points = stop_waypoints(eye_height, stops)
     base = {
-        "eye_height": float(cfg_points[0][1]),
+        "eye_height": eye_height,
         "clearance": float(getattr(config, "TOUR_CLEARANCE", 2.5)),
         "corner_smoothing": float(getattr(config, "TOUR_CORNER_RADIUS", 12.0)),
     }
@@ -574,7 +597,7 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
                               (lo[0] - MINIMAP_MARGIN, lo[1] - MINIMAP_MARGIN,
                                hi[0] + MINIMAP_MARGIN, hi[1] + MINIMAP_MARGIN),
                               acc.asphalt)
-        scene.airplane = Airplane(center=(lo + hi) / 2, start_phase=config.DAY_NIGHT_START_PHASE)
+        scene.add_entity(Airplane(center=(lo + hi) / 2, start_phase=config.DAY_NIGHT_START_PHASE))
 
     _add_tour(scene, data, tour_spec, acc.obstacle_edges)
 
@@ -598,6 +621,12 @@ def build_campus_from_osm(data, overrides=None, ground_texture=None, tour_spec=N
                         (spawn_x, spawn_z))
 
 
+    if len(all_pts):
+        lo, hi = all_pts.min(axis=0) - ROAD_MARGIN, all_pts.max(axis=0) + ROAD_MARGIN
+        # Used to choose footstep sounds: on roads and paving, or on grass.
+        scene.walk_areas = (road_segments(data.get("roads", []), styles, (lo[0], lo[1], hi[0], hi[1])),
+                            parking_edges + paved_edges)
+
     from scene.traffic import populate_traffic
-    populate_traffic(scene, data, landscape, acc.obstacle_edges, spawn_xz=(spawn_x, spawn_z))
+    scene.traffic = populate_traffic(scene, data, landscape, acc.obstacle_edges, spawn_xz=(spawn_x, spawn_z))
     return scene

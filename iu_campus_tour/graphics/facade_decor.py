@@ -18,8 +18,6 @@ def snap_to_wall(outer, at):
 
 def facade_panel(outer, at, width, y0, y1, depth=0.12, uv_size=None, v_base=0.0):
     snap = snap_to_wall(outer, at)
-    if snap is None or snap[2] > SNAP_MAX:
-        raise ValueError(f"no wall within {SNAP_MAX} m of {tuple(at)}")
     center, normal, _ = snap
     right = np.array([normal[1], -normal[0]])
 

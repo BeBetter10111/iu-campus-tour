@@ -23,3 +23,5 @@ Thumbs.db
 iu_campus_tour_error.log
 
 .vscode/
+# Full-length sound recordings (tools/prepare_sounds.py makes the trimmed loops)
+assets/sounds/originals/

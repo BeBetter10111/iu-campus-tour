@@ -1,42 +1,48 @@
 import numpy as np
 from OpenGL.GL import (
-    glGenTextures, glBindTexture, glTexImage2D, glTexParameteri, glTexParameterfv,
-    glGenFramebuffers, glBindFramebuffer, glFramebufferTexture2D,
+    glGenTextures, glBindTexture, glTexImage3D, glTexParameteri, glTexParameterfv,
+    glGenFramebuffers, glBindFramebuffer, glFramebufferTextureLayer,
     glDrawBuffer, glReadBuffer, glViewport, glClear, glCullFace, glActiveTexture,
-    GL_TEXTURE_2D, GL_TEXTURE0, GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
+    GL_TEXTURE_2D_ARRAY, GL_TEXTURE0, GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT,
     GL_DEPTH_COMPONENT, GL_DEPTH_COMPONENT24, GL_FLOAT, GL_NONE,
     GL_TEXTURE_MIN_FILTER, GL_TEXTURE_MAG_FILTER, GL_TEXTURE_WRAP_S, GL_TEXTURE_WRAP_T,
-    GL_TEXTURE_BORDER_COLOR, GL_NEAREST, GL_CLAMP_TO_BORDER,
+    GL_TEXTURE_BORDER_COLOR, GL_LINEAR, GL_CLAMP_TO_BORDER,
+    GL_TEXTURE_COMPARE_MODE, GL_TEXTURE_COMPARE_FUNC, GL_COMPARE_REF_TO_TEXTURE, GL_LEQUAL,
     GL_DEPTH_BUFFER_BIT, GL_FRONT, GL_BACK,
 )
 
 
-class ShadowMap:
+# One depth layer per shadow cascade. Compare mode + linear filtering makes every lookup a
+# hardware 2x2 percentage-closer filter (sampler2DArrayShadow in the shader).
+class ShadowMapArray:
 
-    def __init__(self, size):
-        self.size = size
+    def __init__(self, size, layers):
+        self.size, self.layers = size, layers
 
         self.texture = glGenTextures(1)
-        glBindTexture(GL_TEXTURE_2D, self.texture)
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_DEPTH_COMPONENT24, size, size, 0,
+        glBindTexture(GL_TEXTURE_2D_ARRAY, self.texture)
+        glTexImage3D(GL_TEXTURE_2D_ARRAY, 0, GL_DEPTH_COMPONENT24, size, size, layers, 0,
                      GL_DEPTH_COMPONENT, GL_FLOAT, None)
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST)
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST)
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER)
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER)
-        glTexParameterfv(GL_TEXTURE_2D, GL_TEXTURE_BORDER_COLOR,
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MIN_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_MAG_FILTER, GL_LINEAR)
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_BORDER)
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_BORDER)
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_MODE, GL_COMPARE_REF_TO_TEXTURE)
+        glTexParameteri(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_COMPARE_FUNC, GL_LEQUAL)
+        glTexParameterfv(GL_TEXTURE_2D_ARRAY, GL_TEXTURE_BORDER_COLOR,
                          np.array([1.0, 1.0, 1.0, 1.0], dtype=np.float32))
 
         self.fbo = glGenFramebuffers(1)
         glBindFramebuffer(GL_FRAMEBUFFER, self.fbo)
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, self.texture, 0)
+        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, self.texture, 0, 0)
         glDrawBuffer(GL_NONE)
         glReadBuffer(GL_NONE)
         glBindFramebuffer(GL_FRAMEBUFFER, 0)
 
-    def begin(self):
+    def begin(self, layer):
         glViewport(0, 0, self.size, self.size)
         glBindFramebuffer(GL_FRAMEBUFFER, self.fbo)
+        glFramebufferTextureLayer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, self.texture, 0, layer)
         glClear(GL_DEPTH_BUFFER_BIT)
         glCullFace(GL_FRONT)
 
@@ -47,4 +53,4 @@ class ShadowMap:
 
     def bind(self, unit=1):
         glActiveTexture(GL_TEXTURE0 + unit)
-        glBindTexture(GL_TEXTURE_2D, self.texture)
+        glBindTexture(GL_TEXTURE_2D_ARRAY, self.texture)

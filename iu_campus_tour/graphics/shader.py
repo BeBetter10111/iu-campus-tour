@@ -6,7 +6,7 @@ from OpenGL.GL import (
     glCreateShader, glShaderSource, glCompileShader, glGetShaderiv, glGetShaderInfoLog,
     glCreateProgram, glAttachShader, glLinkProgram,
     glDeleteShader, glUniformMatrix3fv, glUseProgram, glGetUniformLocation,
-    glUniformMatrix4fv, glUniform3f, glUniform3fv, glUniform4f, glUniform1f, glUniform1i,
+    glUniformMatrix4fv, glUniform3f, glUniform3fv, glUniform4f, glUniform1f, glUniform1fv, glUniform1i,
     GL_VERTEX_SHADER, GL_FRAGMENT_SHADER, GL_COMPILE_STATUS, GL_TRUE,
 )
 
@@ -80,3 +80,13 @@ class Shader:
         arr = np.ascontiguousarray(arr, dtype=np.float32).reshape(-1, 3)
         if len(arr):
             glUniform3fv(self._loc(name), len(arr), arr)
+
+    def set_mat4_array(self, name, mats):
+        mats = np.ascontiguousarray(mats, dtype=np.float32).reshape(-1, 4, 4)
+        if len(mats):
+            glUniformMatrix4fv(self._loc(name), len(mats), GL_TRUE, mats)
+
+    def set_float_array(self, name, values):
+        values = np.ascontiguousarray(values, dtype=np.float32).ravel()
+        if len(values):
+            glUniform1fv(self._loc(name), len(values), values)

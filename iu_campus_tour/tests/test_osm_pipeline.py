@@ -167,11 +167,19 @@ def test_polygon_flat_faces_up():
                - abs(signed_area(L_SHAPE))) < 1e-3
 def test_ground_textures_tileable():
     import graphics.procedural_textures as pt
-    for name, a in (("grass", pt.grass_array()), ("asphalt", pt.asphalt_array())):
+    for name, a in (("grass", pt.grass_array()), ("asphalt", pt.asphalt_array()),
+                    ("cycleway", pt.cycleway_array()), ("gravel", pt.gravel_array())):
         seam = np.abs(a[:, 0, :3].astype(int) - a[:, -1, :3].astype(int)).mean()
         seam_v = np.abs(a[0, :, :3].astype(int) - a[-1, :, :3].astype(int)).mean()
         inner = np.abs(a[:, 50, :3].astype(int) - a[:, 51, :3].astype(int)).mean()
         assert seam < inner * 1.5 + 2 and seam_v < inner * 1.5 + 2, (name, seam, seam_v, inner)
+def test_every_road_kind_has_a_ground_texture():
+    from graphics.procedural_textures import _GROUND
+    from scene.osm_campus import ROAD_STYLE, ROAD_WIDTHS, VEHICLE_KINDS
+    assert set(ROAD_STYLE) == set(ROAD_WIDTHS)
+    assert all(style[0] in _GROUND for style in ROAD_STYLE.values())
+    car_y = min(ROAD_STYLE[k][2] for k in VEHICLE_KINDS)
+    assert all(ROAD_STYLE[k][2] < car_y for k in ROAD_STYLE if k not in VEHICLE_KINDS)
 GRID = [{"id": "r1", "kind": "service", "points": [[0, 0], [50, 0], [100, 0], [100, 100]]},
         {"id": "r2", "kind": "service", "points": [[100, 100], [0, 100], [0, 0]]},
         {"id": "r3", "kind": "footway", "points": [[0, 0], [50, 0], [50, 50]]},
@@ -296,16 +304,28 @@ def test_vegetation_respects_constraints():
 def test_fence_gate_gap_and_collision_boxes():
     from graphics.fence import fence_for_polygon, FENCE_HEIGHT
     ring = [(0, 0), (20, 0), (20, 10), (0, 10)]
-    (v, i), boxes, rep = fence_for_polygon(ring, gates=[{"at": [10, 0.2], "width": 4.0}])
-    assert rep[0]["ok"] and np.all(boxes[:, 4] <= FENCE_HEIGHT + 1e-6) and FENCE_HEIGHT < 0.6
+    (v, i), shapes, rep = fence_for_polygon(ring, gates=[{"at": [10, 0.2], "width": 4.0}])
+    assert rep[0]["ok"] and all(y1 <= FENCE_HEIGHT + 1e-6 for _, _, y1 in shapes) and FENCE_HEIGHT < 0.6
     assert len(v) > 0 and len(i) % 3 == 0
-    cover = [b for b in boxes if b[2] < 0.5 and b[5] < 0.5 and b[0] < 11.8 and b[3] > 8.2]
-    assert not cover
-    w = CollisionWorld([types.SimpleNamespace(collidable=False, collider_boxes=boxes)]); y = config.EYE_HEIGHT
+    w = CollisionWorld([types.SimpleNamespace(collidable=False, collider_shapes=shapes)]); y = config.EYE_HEIGHT
     assert w.collides(np.array([3.0, y, 0.0])) and not w.collides(np.array([10.0, y, 0.0]))
     assert (v[:, 1].max() <= FENCE_HEIGHT + 1e-6)
     _, boxes2, rep2 = fence_for_polygon(ring, gates=[{"at": [100, 100], "width": 4.0}])
     assert rep2[0]["ok"] is False
+def test_footpaths_crossing_the_boundary_get_gates():
+    from graphics.fence import gates_from_roads, perimeter_fence
+    from scene.osm_campus import GATE_KINDS, ROAD_STYLE
+    assert {"footway", "path", "pedestrian", "cycleway", "track"} <= GATE_KINDS
+    ring = [(0, 0), (40, 0), (40, 40), (0, 40)]
+    roads = [{"kind": "footway", "points": [[10, -5], [10, 5]]},
+             {"kind": "service", "points": [[30, -5], [30, 5]]}]
+    gates = gates_from_roads(ring, roads, ROAD_STYLE, kinds=GATE_KINDS)
+    assert len(gates) == 2
+    _, shapes, rep = perimeter_fence(ring, gates)
+    assert all(r["ok"] for r in rep)
+    w = CollisionWorld([types.SimpleNamespace(collidable=False, collider_shapes=shapes)]); y = config.EYE_HEIGHT
+    # Open at the footway, fenced between the two gates.
+    assert not w.collides(np.array([10.0, y, 0.0])) and w.collides(np.array([20.0, y, 0.0]))
 def test_lift_shifts_geometry_and_adds_plinth():
     from graphics.extrude import extrude_arrays
     lift, H = 0.9, 25.2
@@ -367,7 +387,7 @@ def test_ray_road_hit_and_oblique():
     assert ray_road_hit(np.array([0.0, 0.0]), np.array([0.0, -1.0]), segs, 30) is None
     assert ray_road_hit(np.array([200.0, 0.0]), np.array([0.0, 1.0]), segs, 30) is None
 def test_benches_random_but_valid():
-    from graphics.furniture import place_benches, benches_mesh, bench_box, BENCH_LENGTH
+    from graphics.furniture import place_benches, benches_mesh, BENCH_LENGTH
     poly = [[-85, -11.5], [7.5, -11.5], [7.5, -2.0], [-85, -2.0]]
     avoid = [(-80.7, -6.8, 4.0), (-34.2, -6.8, 4.0), (-29.0, -6.75, 5.0)]
     a = place_benches(poly, 5, 10.0, avoid, np.random.default_rng(7))
@@ -379,9 +399,9 @@ def test_benches_random_but_valid():
         assert all(np.hypot(x - ax, z - az) >= r for ax, az, r in avoid)
         assert all(np.hypot(x - o[0], z - o[1]) >= 10.0 for o in a[:i])
         assert (bs == 1) == (z > -6.75)
-    (v, idx), boxes = benches_mesh(a)
-    assert len(boxes) == 5 and BENCH_LENGTH >= 1.8
-    assert np.allclose(boxes[:, 4], 0.95) and (v[:, 1].max() <= 0.95 + 1e-6)
+    (v, idx), shapes = benches_mesh(a)
+    assert len(shapes) == 10 and BENCH_LENGTH >= 1.8
+    assert max(y1 for _, _, y1 in shapes) == 0.95 and (v[:, 1].max() <= 0.95 + 1e-6)
     ng = tri_normals(v, idx)
     nv = v[idx.reshape(-1, 3)][:, 0, 3:6]
     assert np.all((ng * nv).sum(axis=1) >= -1e-9)

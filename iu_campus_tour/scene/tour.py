@@ -2,8 +2,8 @@ import numpy as np
 
 import config
 
-YIELD_DISTANCE = 2.2
-YIELD_MAX_WAIT = 4.0
+YIELD_DISTANCE = 4.0
+YIELD_MAX_WAIT = 2.0
 YIELD_IGNORE = 2.0
 ACCEL = 4.0
 CAR_RADIUS_MIN = 0.6
@@ -17,7 +17,7 @@ SIDESTEP_SAMPLE = 0.4
 STOP_APPROACH_MIN = 0.8
 STOP_APPROACH_RATE = 0.9
 HEIGHT_FOLLOW_RATE = 8.0
-DEFAULT_STOP_SECONDS = 8.0
+DEFAULT_STOP_SECONDS = 7.0
 
 
 class TourController:
@@ -75,6 +75,26 @@ class TourController:
         self.at_stop, self.stop_index = True, i
         self.dwell_remaining = self.dwell_seconds
         self.s, self.velocity = self.stops[i], 0.0
+
+    # Puts the camera straight at stop i, facing what it shows, and restarts the stop's wait.
+    def jump_to_stop(self, i, camera):
+        self.offset = self._offset_target = 0.0
+        self.waiting, self._wait, self._ignore = False, 0.0, 0.0
+        self._arrive(i)
+        self._lift = 0.0
+        if self.height_fn is not None:
+            here = self.path.point_at_distance(self.s)
+            self._lift = float(self.height_fn(float(here[0]), float(here[2])))
+        self._place_camera(camera, 0.0)
+        look = self._look_target()
+        if look is not None:
+            desired = np.array([float(look[0]) - float(camera.position[0]), 0.0,
+                                float(look[1]) - float(camera.position[2])], dtype=np.float32)
+        else:
+            desired = (self.path.point_at_distance(self.s + config.TOUR_LOOK_AHEAD)
+                       - self.path.point_at_distance(self.s))
+        if np.linalg.norm(desired) > 1e-6:
+            camera.set_front(desired)
 
     def skip_stop(self):
         if self.at_stop:

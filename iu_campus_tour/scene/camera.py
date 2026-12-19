@@ -72,3 +72,72 @@ class FirstPersonCamera:
         self.pitch = np.degrees(np.arcsin(d[1]))
         self.yaw = np.degrees(np.arctan2(d[2], d[0]))
         self._update_vectors()
+
+
+GROUND_CLEARANCE = 0.3
+WALL_MARGIN = 0.2
+PROBE_RADIUS = 0.2
+
+
+# Over-the-shoulder view of a FirstPersonCamera (the player). It only renders: the player keeps
+# its own position, yaw and pitch, so movement and the mouse work as in first person.
+class ThirdPersonCamera:
+
+    def __init__(self, target, collision=None, ground_at=None, shoulder=None, pivot_drop=None,
+                 distance=None, min_distance=None, max_distance=None):
+        self.target = target
+        self.collision = collision
+        self.ground_at = ground_at or (lambda x, z: 0.0)
+        self.shoulder = config.TP_SHOULDER_OFFSET if shoulder is None else shoulder
+        self.pivot_drop = config.TP_PIVOT_DROP if pivot_drop is None else pivot_drop
+        self.distance = config.TP_DISTANCE if distance is None else distance
+        self.min_distance = config.TP_MIN_DISTANCE if min_distance is None else min_distance
+        self.max_distance = config.TP_MAX_DISTANCE if max_distance is None else max_distance
+        self.boom = self.distance
+        self.position = np.array(target.position, dtype=np.float32)
+        self.front = target.front
+
+    @property
+    def too_close(self):
+        return self.boom < config.TP_HIDE_DISTANCE
+
+    def zoom(self, steps):
+        self.distance = float(np.clip(self.distance + steps * config.TP_ZOOM_STEP,
+                                      self.min_distance, self.max_distance))
+
+    def snap(self):
+        self.boom = self.distance
+        self.update(0.0)
+
+    def update(self, dt):
+        target = self.target
+        self.front = target.front
+        eye = np.asarray(target.position, dtype=np.float32)
+        pivot = eye + target.right * self.shoulder
+        pivot[1] -= self.pivot_drop
+        # Probe from the eye so the shoulder offset can't poke through a wall beside the player.
+        wanted = pivot - self.front * self.distance
+        direction = wanted - eye
+        reach = float(np.linalg.norm(direction))
+        clear = reach
+        if self.collision is not None:
+            clear = self.collision.clear_distance(eye, wanted, PROBE_RADIUS)
+            if clear < reach:
+                clear = max(0.0, clear - WALL_MARGIN)
+
+        if clear < self.boom or dt <= 0.0:
+            self.boom = clear
+        else:
+            self.boom += (clear - self.boom) * min(1.0, config.TP_RETURN_RATE * dt)
+        self.boom = min(self.boom, reach)
+
+        position = eye + direction / max(reach, 1e-6) * self.boom
+        floor = float(self.ground_at(float(position[0]), float(position[2]))) + GROUND_CLEARANCE
+        position[1] = max(position[1], floor)
+        self.position = position
+
+    def get_view_matrix(self):
+        return m3d.look_at(self.position, self.position + self.front, WORLD_UP)
+
+    def get_projection_matrix(self, aspect):
+        return m3d.perspective(config.FOV, aspect, config.NEAR_PLANE, config.FAR_PLANE)

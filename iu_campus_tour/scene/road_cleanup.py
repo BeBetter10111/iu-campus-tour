@@ -1,6 +1,7 @@
 import numpy as np
 
 from scene.geometry2d import point_in_edges, rings_to_edges
+from scene.tour_route import _key, build_graph
 
 
 def apply_road_edits(roads, edits):
@@ -215,49 +216,165 @@ def split_at_junctions(roads, widths, marked_kinds, vehicle_kinds, step=0.5, pad
 
 CROSSING_WIDTH = 3.0
 CROSSING_INSET = 0.35
+# A walk node this close (metres) to a road's centre line stands on it.
+ON_LINE = 0.05
+# A walk neighbour at least this far (metres) off the centre line is on one side of the road.
+SIDE_MIN = 0.5
+# Gap (metres) between a crosswalk's stripes and the edge of a road crossing its street at a junction.
+JUNCTION_SETBACK = 1.0
+# A junction this close (metres) to a street's centre line stands on that street.
+JUNCTION_ON_LINE = 0.5
 
 
-def find_crossings(roads, widths, vehicle_kinds, walk_kinds, merge_dist=4.0):
-    streets = [(np.asarray(r["points"], float), widths[r["kind"]] / 2)
-               for r in roads if r.get("kind") in vehicle_kinds and len(r["points"]) > 1]
-    walks = [np.asarray(r["points"], float)
-             for r in roads if r.get("kind") in walk_kinds and len(r["points"]) > 1]
+def _crossing(p, street_dir, half_width, kind):
+    normal = np.array([-street_dir[1], street_dir[0]])
+    half_u = max(half_width - CROSSING_INSET, 0.5)
+    half_v = CROSSING_WIDTH / 2
+    quad = []
+    for cu, cv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
+        q = p + normal * (cu * half_u) + street_dir * (cv * half_v)
+        # Texture u runs along the road, so the stripes repeat along it.
+        quad.append((float(q[0]), float(q[1]), cv * half_v, cu * half_u))
+    return {"at": (float(p[0]), float(p[1])), "dir": (float(street_dir[0]), float(street_dir[1])),
+            "half_width": float(half_width), "half_len": half_v, "kind": kind, "quad": quad}
+
+
+# Crosswalks wherever the walking network (walk_kinds) crosses a car road, through the middle of an
+# edge or at a shared node with walkways on both sides; a walkway that only ends at a road is none.
+def find_crossings(roads, widths, car_kinds, walk_kinds, merge_dist=4.0):
+    walk = build_graph(roads, allowed=walk_kinds)
+    kind_of = {}
+    for road in roads:
+        if road.get("kind") in walk_kinds:
+            keys = [_key(p) for p in road["points"]]
+            for a, b in zip(keys, keys[1:]):
+                kind_of[(a, b)] = kind_of[(b, a)] = road["kind"]
+    edges = [(a, b) for a in walk for b in walk[a] if a < b]
+    if not edges:
+        return []
+    starts = np.array([a for a, _ in edges], float)
+    ends = np.array([b for _, b in edges], float)
+    nodes = list(walk)
+    node_xy = np.array(nodes, float)
     found = []
-    quads = []
-    for W in walks:
-        walk_cum = np.concatenate([[0.0], np.cumsum(np.hypot(*(W[1:] - W[:-1]).T))])
-        for street_index, (S, half_width) in enumerate(streets):
-            lo, hi = S.min(0) - half_width, S.max(0) + half_width
-            if (W[:, 0].max() < lo[0] or W[:, 0].min() > hi[0]
-                    or W[:, 1].max() < lo[1] or W[:, 1].min() > hi[1]):
+    for road in roads:
+        kind = road.get("kind")
+        if kind not in car_kinds or len(road["points"]) < 2:
+            continue
+        half_width = widths[kind] / 2
+        S = np.asarray(road["points"], float)
+        for c, d in zip(S[:-1], S[1:]):
+            seg_len = float(np.hypot(*(d - c)))
+            if seg_len < 1e-9:
                 continue
-            for k, (a, b) in enumerate(zip(W[:-1], W[1:])):
-                for c, d in zip(S[:-1], S[1:]):
-                    r, s = b - a, d - c
-                    denom = r[0] * s[1] - r[1] * s[0]
-                    if abs(denom) < 1e-9:
-                        continue
-                    w = c - a
-                    t = (w[0] * s[1] - w[1] * s[0]) / denom
-                    u = (w[0] * r[1] - w[1] * r[0]) / denom
-                    if not (-1e-6 <= t <= 1 + 1e-6 and -1e-6 <= u <= 1 + 1e-6):
-                        continue
-                    p = a + r * t
+            u = (d - c) / seg_len
+            n = np.array([-u[1], u[0]])
+            points = []
+            # Walk edges with their ends on opposite sides of the centre line.
+            side_a, side_b = (starts - c) @ n, (ends - c) @ n
+            for i in np.nonzero(side_a * side_b < 0.0)[0]:
+                # Walkers on a road of this same kind meet it at a junction, not a crosswalk.
+                if kind_of.get(edges[i]) == kind:
+                    continue
+                p = starts[i] + (ends[i] - starts[i]) * (side_a[i] / (side_a[i] - side_b[i]))
+                if -1e-6 <= (p - c) @ u <= seg_len + 1e-6:
+                    points.append(p)
+            # Walk nodes on the centre line with walkways leaving to both sides.
+            off, along = (node_xy - c) @ n, (node_xy - c) @ u
+            for j in np.nonzero((np.abs(off) < ON_LINE) & (along >= -1e-6) & (along <= seg_len + 1e-6))[0]:
+                node, sides = nodes[j], set()
+                for other in walk[node]:
+                    side = (np.asarray(other, float) - c) @ n
+                    if kind_of.get((node, other)) != kind and abs(side) > SIDE_MIN:
+                        sides.add(side > 0.0)
+                if len(sides) == 2:
+                    points.append(node_xy[j])
+            for p in points:
+                # One crosswalk per spot, even where a road is split into several ways there.
+                if any(np.hypot(p[0] - f["at"][0], p[1] - f["at"][1]) < merge_dist
+                       and abs(u @ np.asarray(f["dir"])) > 0.7 for f in found):
+                    continue
+                found.append(_crossing(p, u, half_width, kind))
+    return _set_back_from_junctions(found, roads, widths, car_kinds)
 
-                    along_walk = walk_cum[k] + t * float(np.hypot(*r))
-                    if along_walk < 0.8 * half_width or walk_cum[-1] - along_walk < 0.8 * half_width:
-                        continue
-                    if any(j == street_index and np.hypot(p[0] - x, p[1] - z) < merge_dist for x, z, j in found):
-                        continue
-                    found.append((p[0], p[1], street_index))
 
-                    street_dir = s / max(np.hypot(*s), 1e-12)
-                    normal = np.array([-street_dir[1], street_dir[0]])
-                    half_u = max(half_width - CROSSING_INSET, 0.5)
-                    half_v = CROSSING_WIDTH / 2
-                    quad = []
-                    for cu, cv in ((-1, -1), (1, -1), (1, 1), (-1, 1)):
-                        q = p + normal * (cu * half_u) + street_dir * (cv * half_v)
-                        quad.append((float(q[0]), float(q[1]), cu * half_u, cv * half_v))
-                    quads.append(quad)
-    return quads
+# The point distance metres from start along the street through next, keeping as straight as the
+# roads allow at each node, and the street's direction there.
+def _along_street(graph, start, next_node, distance):
+    a, b = np.asarray(start, float), np.asarray(next_node, float)
+    prev, node = start, next_node
+    while True:
+        seg = b - a
+        seg_len = float(np.hypot(*seg))
+        direction = seg / max(seg_len, 1e-12)
+        if distance <= seg_len:
+            return a + direction * distance, direction
+        onward = [m for m in graph[node] if m != prev]
+        if not onward:
+            return b, direction
+        distance -= seg_len
+        nxt = max(onward, key=lambda m: (np.asarray(m, float) - b) @ direction
+                  / max(float(np.hypot(*(np.asarray(m, float) - b))), 1e-12))
+        prev, node, a, b = node, nxt, b, np.asarray(nxt, float)
+
+
+# A crosswalk whose stripes reach into a junction moves out along a street arm until they clear the
+# roads crossing there; "from" keeps the spot walkers used to cross at.
+def _set_back_from_junctions(crossings, roads, widths, car_kinds):
+    car = build_graph(roads, allowed=car_kinds)
+    kind_of = {}
+    for road in roads:
+        if road.get("kind") in car_kinds:
+            keys = [_key(p) for p in road["points"]]
+            for a, b in zip(keys, keys[1:]):
+                kind_of[(a, b)] = kind_of[(b, a)] = road["kind"]
+    junctions = [node for node in car if len(car[node]) >= 3]
+    out = []
+    for crossing in crossings:
+        p, u = np.asarray(crossing["at"]), np.asarray(crossing["dir"])
+        n = np.array([-u[1], u[0]])
+        moved = None
+        for j in junctions:
+            jp = np.asarray(j, float)
+            along = float((p - jp) @ u)
+            if abs(float((p - jp) @ n)) > JUNCTION_ON_LINE or abs(along) > 20.0:
+                continue
+            arms, crossing_halves = [], []
+            for m in car[j]:
+                arm = np.asarray(m, float) - jp
+                arm_len = float(np.hypot(*arm))
+                if arm_len < 1e-9:
+                    continue
+                if abs(arm @ u) / arm_len >= 0.7:
+                    arms.append((arm / arm_len, m))
+                else:
+                    crossing_halves.append(widths[kind_of[(j, m)]] / 2)
+            if not crossing_halves or not arms:
+                continue
+            need = max(crossing_halves) + JUNCTION_SETBACK + crossing["half_len"]
+            if abs(along) >= need:
+                continue
+            # Keep to the side it was on if that clears every other junction too, else go where it
+            # is farthest from them.
+            def clearance(arm):
+                spot = _along_street(car, j, arm[1], need)[0]
+                return min((float(np.hypot(*(spot - np.asarray(o, float)))) for o in junctions if o != j),
+                           default=np.inf)
+            same_side = [a for a in arms if abs(along) > 0.1 and (a[0] @ u) * along > 0.0]
+            clear = [a for a in same_side if clearance(a) >= need]
+            arm = clear[0] if clear else max(arms, key=clearance)
+            moved, arm_dir = _along_street(car, j, arm[1], need)
+            street_dir = arm_dir if arm_dir @ u > 0.0 else -arm_dir
+            break
+        if moved is None:
+            out.append(crossing)
+            continue
+        # Two crosswalks from one junction can land on the same arm.
+        if any(np.hypot(*(moved - np.asarray(o["at"]))) < 1.0 for o in out):
+            continue
+        record = _crossing(moved, street_dir, crossing["half_width"], crossing["kind"])
+        # Still over the old spot: walkers cross on the stripes as they are.
+        if np.hypot(*(moved - p)) > record["half_len"]:
+            record["from"] = crossing["at"]
+        out.append(record)
+    return out

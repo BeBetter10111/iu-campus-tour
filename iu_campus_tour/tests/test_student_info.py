@@ -12,6 +12,7 @@ from scene.path import CatmullRomPath
 from scene.places import (find_place, load_places, nearby_places, place_detail_lines,
                           place_label_lines, place_title)
 from scene.tour import TourController
+from scene.tour_stops import load_tour_stops
 
 DATA = config.DATA_DIR / "places.json"
 SQUARE = [(0, 1.7, 0), (40, 1.7, 0), (40, 1.7, 40), (0, 1.7, 40)]
@@ -94,13 +95,49 @@ def test_find_and_nearby_places():
     assert near[0] is a1
 
 
-def test_tour_stop_info_matches_stop_names_and_places():
+def test_tour_file_stops_have_names_info_and_known_places():
     places = load_places(DATA)
-    infos = config.TOUR_STOP_INFO
-    assert len(infos) == len(config.TOUR_STOP_NAMES)
-    for spec in infos:
-        assert spec["info"]
-        assert spec.get("look") is None or find_place(places, spec["look"]) is not None, spec["look"]
+    eye_height, stops = load_tour_stops(config.TOUR_FILE)
+    assert eye_height > 0.0 and len(stops) >= 3
+    for stop in stops:
+        assert stop["name"] and stop["info"] and len(stop["at"]) == 2
+        assert stop.get("look") is None or find_place(places, stop["look"]) is not None, stop["look"]
+
+
+def test_places_have_unique_keys_and_the_fields_labels_need():
+    places = load_places(DATA)
+    for key in ("key", "short"):
+        values = [place[key] for place in places]
+        assert len(values) == len(set(values)), key
+    for place in places:
+        assert len(place["at"]) == 2 and place["radius"] > 0 and place["info"], place["short"]
+    for i, a in enumerate(places):
+        for b in places[i + 1:]:
+            gap = np.hypot(a["at"][0] - b["at"][0], a["at"][1] - b["at"][1])
+            assert gap > min(a["radius"], b["radius"]), (a["short"], b["short"])
+
+
+def test_jump_to_stop_puts_the_camera_there_and_restarts_the_wait():
+    path = CatmullRomPath(SQUARE, closed=True)
+    tour = TourController(path, height_fn=lambda x, z: 2.0, stops=[10.0, 50.0, 90.0], dwell_seconds=3.0,
+                          stop_looks=[None, (100.0, 0.0), None])
+    cam = FirstPersonCamera(position=(0, 1.7, 0))
+    tour.start(cam)
+    tour.paused = True
+    tour.jump_to_stop(1, cam)
+    assert tour.at_stop and tour.stop_index == 1 and tour.paused
+    assert tour.s == 50.0 and tour.dwell_remaining == 3.0
+    expected = path.point_at_distance(50.0)
+    assert np.allclose(cam.position, (expected[0], expected[1] + 2.0, expected[2]), atol=1e-5)
+    to_look = np.array([100.0 - cam.position[0], 0.0, 0.0 - cam.position[2]])
+    assert np.dot(cam.front, to_look / np.linalg.norm(to_look)) > 0.999
+
+
+def test_the_session_refuses_a_stop_it_does_not_have():
+    from core.tour_session import TourSession
+    session = TourSession.__new__(TourSession)
+    session.stops = [("a", 0.0), ("b", 0.5)]
+    assert not session.jump_to_stop(2, None) and not session.jump_to_stop(-1, None)
 
 
 def test_wrap_lines():
