@@ -3,6 +3,7 @@ import math
 import pygame
 
 import config
+from core.acoustics import Surroundings, build_walls
 from core.audio import Audio
 from core.driving import CarDriver
 from core.hud import compass_text
@@ -23,7 +24,7 @@ from scene.parked_cars import distance_to_car
 from scene.light import DirectionalLight
 from scene.places import load_places
 from scene.skybox import Skybox
-from scene.surface import nearest_car_distance, surface_at
+from scene.surface import nearest_car, surface_at
 from scene.traffic import PLAYER_CIRCLE_RADIUS
 from scene.weather import Weather
 
@@ -41,6 +42,8 @@ BUMP_SOUND_SPEED = 2.0
 BRAKE_SOUND_SPEED = 5.0
 # Running into a pedestrian faster than this (m/s) plays the hit sound instead of the thud.
 HIT_SOUND_SPEED = 1.0
+# Sounds that happen in the world (and so echo and get muffled), as opposed to menu and tour cues.
+WORLD_SOUNDS = {"jump", "land", "brake", "car_hit"}
 # How close (metres) a hit circle's centre must be to a pedestrian to count as them.
 HIT_MATCH_DISTANCE = 0.05
 # A slide wider than this (radians) screeches; it must straighten below half of it to screech again.
@@ -82,6 +85,7 @@ class App:
 
         self.skybox = Skybox()
         self.collision = CollisionWorld(scene.objects)
+        self.surroundings = Surroundings(build_walls(self.collision))
         self.collision.dynamic_source = scene
 
         spawn_pos = getattr(scene, "spawn_pos", DEFAULT_SPAWN_POS)
@@ -141,7 +145,11 @@ class App:
         self._sfx("blip")
 
     def _sfx(self, name):
-        if self.audio is not None:
+        if self.audio is None:
+            return
+        if name in WORLD_SOUNDS:
+            self.audio.play_at(name)
+        else:
             self.audio.play(name)
 
     def run(self):
@@ -500,13 +508,18 @@ class App:
                              day_seconds=light.day_seconds, player_circles=self._player_circles(player_xz))
         light.advance(dt)
         self.weather.update(dt)
-        car = nearest_car_distance(getattr(scene, "traffic", None), *player_xz)
-        if self.driver is not None and abs(self.driver.speed) > ENGINE_SOUND_SPEED:
-            car = 0.0
-        self.audio.update(dt, self.weather, self.light, car)
+        right = (float(self.camera.right[0]), float(self.camera.right[2]))
+        surroundings = getattr(self, "surroundings", None)
+        if surroundings is not None:
+            surroundings.update(dt, player_xz)
+        self.audio.set_listener(player_xz, right, surroundings)
         traffic = getattr(scene, "traffic", None)
+        car = nearest_car(traffic, *player_xz)
+        car_distance, car_xz = (car[0], car[1:]) if car is not None else (None, None)
+        if self.driver is not None and abs(self.driver.speed) > ENGINE_SOUND_SPEED:
+            car_distance, car_xz = 0.0, None
+        self.audio.update(dt, self.weather, self.light, car_distance, car_xz)
         if traffic is not None:
-            right = (float(self.camera.right[0]), float(self.camera.right[2]))
             self.audio.ped_footsteps(dt, traffic.agents, player_xz, right, self._surface_at)
         self.renderer.invalidate_shadows(scene.has_motion())
 

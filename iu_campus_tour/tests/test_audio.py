@@ -11,7 +11,7 @@ from core.audio import CAR_HEAR_DISTANCE, Audio, ambience_targets, car_level, pe
 from core.player import PlayerController
 from scene.weather import WEATHERS, Weather
 from scene.geometry2d import rings_to_edges
-from scene.surface import nearest_car_distance, surface_at
+from scene.surface import nearest_car, nearest_car_distance, surface_at
 from sound import library, synth
 
 
@@ -199,6 +199,7 @@ def test_nearest_car_ignores_parked_hidden_and_people():
                                       _car(0, 2, kind="ped")])
     assert nearest_car_distance(traffic, 0.0, 0.0) == 5.0
     assert nearest_car_distance(None, 0.0, 0.0) is None
+    assert nearest_car(traffic, 0.0, 0.0) == (5.0, 3.0, 4.0)
 
 
 def _ped_audio():
@@ -259,3 +260,31 @@ def test_pedestrian_steps_use_the_surface_under_them():
     audio.step_names = {"road": ["step_road0"], "grass": ["step_grass0", "step_grass1"], "snow": ["step_snow0"]}
     _listen(audio, [_ped(0.0, -3.0)], 3.0, surface_fn=lambda x, z: "grass")
     assert audio.played and all(name.startswith("step_grass") for name, _, _ in audio.played)
+
+
+class _LoopChannel:
+    def __init__(self):
+        self.volumes = None
+
+    def set_volume(self, *volumes):
+        self.volumes = volumes
+
+
+def test_a_car_behind_a_building_moves_to_the_muffled_loop_and_pans(monkeypatch):
+    from core.acoustics import Surroundings, build_walls
+    from scene.collision import CollisionWorld
+    monkeypatch.setattr(config, "SOUND_3D", True)
+    wall = SimpleNamespace(collidable=False, collider_boxes=[[8.0, 0.0, -5.0, 10.0, 10.0, 5.0]])
+    audio = Audio(enabled=False, rng=np.random.default_rng(0))
+    audio.enabled = True
+    audio.loop_channels = {"car": _LoopChannel(), "car_muffled": _LoopChannel()}
+    audio.set_listener((0.0, 0.0), (1.0, 0.0), Surroundings(build_walls(CollisionWorld([wall]))))
+    weather, light = Weather("clear", auto=False), _light(1.0)
+    for _ in range(100):
+        audio.update(0.1, weather, light, 15.0, (15.0, 0.0))
+    assert audio.levels["car"] < 0.01 < audio.levels["car_muffled"]
+    left, right = audio.loop_channels["car_muffled"].volumes
+    assert right > left
+    for _ in range(100):
+        audio.update(0.1, weather, light, 15.0, (0.0, -15.0))
+    assert audio.levels["car_muffled"] < 0.01 < audio.levels["car"]

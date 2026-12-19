@@ -23,7 +23,8 @@ def surface_at(walk_areas, x, z):
     return "grass"
 
 
-def nearest_car_distance(traffic, x, z):
+# (distance, x, z) of the nearest moving traffic car, or None.
+def nearest_car(traffic, x, z):
     if traffic is None:
         return None
     best = None
@@ -31,5 +32,11 @@ def nearest_car_distance(traffic, x, z):
         if agent.kind != "car" or agent.hidden or agent.speed < CAR_MIN_SPEED:
             continue
         distance = float(np.hypot(agent.x - x, agent.z - z))
-        best = distance if best is None else min(best, distance)
+        if best is None or distance < best[0]:
+            best = (distance, float(agent.x), float(agent.z))
     return best
+
+
+def nearest_car_distance(traffic, x, z):
+    found = nearest_car(traffic, x, z)
+    return None if found is None else found[0]

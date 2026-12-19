@@ -188,6 +188,28 @@ AUDIO_VOLUME = 0.8
 AMBIENCE_VOLUME = 0.6
 SFX_VOLUME = 0.7
 UI_VOLUME = 0.5
+# 3D sound (Settings toggle): buildings block and echo sound. Off: plain pan and distance only.
+SOUND_3D = True
+# Only colliders at least this tall (m) block or reflect sound; fences, kerbs and benches don't.
+SOUND_WALL_HEIGHT = 2.5
+SPEED_OF_SOUND = 343.0
+# A sound behind a building keeps this share of its volume and plays its low-passed copy (cutoff Hz).
+SOUND_OCCLUDED_GAIN = 0.35
+SOUND_MUFFLE_HZ = 700.0
+# Volume of a sound straight behind the listener; it fades in from the sides.
+SOUND_BEHIND_GAIN = 0.8
+# Echoes off the nearest walls: rays cast around the listener, how far they reach (m), the first
+# echo's volume at 10 m (falling as 10/d), how many walls echo, and the shortest delay (s) heard apart.
+ECHO_RAYS = 12
+ECHO_MAX_DISTANCE = 60.0
+ECHO_GAIN = 0.3
+ECHO_MAX_TAPS = 3
+ECHO_MIN_DELAY = 0.05
+# Room tail: length (s) of the reverb copy, and its volume in a fully enclosed spot.
+REVERB_SECONDS = 1.2
+REVERB_MAX_WET = 0.45
+# Seconds between re-measuring the walls around the listener.
+ACOUSTICS_UPDATE = 0.25
 # Metres per footstep: at WALK_SPEED / RUN_SPEED this gives about 3 and 4.5 steps a second.
 STEP_LENGTH_WALK = 2.0
 STEP_LENGTH_RUN = 3.2

@@ -18,8 +18,8 @@ def _time(seconds):
 
 
 # Filters work on the spectrum, so they are circular: a filtered loop stays seamless.
-def band(x, low=None, high=None, order=2):
-    freqs = np.fft.rfftfreq(len(x), 1.0 / SAMPLE_RATE)
+def band(x, low=None, high=None, order=2, rate=SAMPLE_RATE):
+    freqs = np.fft.rfftfreq(len(x), 1.0 / rate)
     gain = np.ones_like(freqs)
     if high:
         gain /= np.sqrt(1.0 + (freqs / high) ** (2 * order))

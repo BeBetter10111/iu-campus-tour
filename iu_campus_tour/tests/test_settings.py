@@ -44,7 +44,7 @@ class FakeLight:
 
 @pytest.fixture
 def settings(monkeypatch):
-    for attr in ("AUDIO_VOLUME", "AMBIENCE_VOLUME", "SFX_VOLUME", "MOUSE_SENSITIVITY", "FOV", "SHOW_CROSSHAIR"):
+    for attr in ("AUDIO_VOLUME", "AMBIENCE_VOLUME", "SFX_VOLUME", "MOUSE_SENSITIVITY", "FOV", "SHOW_CROSSHAIR", "SOUND_3D"):
         monkeypatch.setattr(config, attr, getattr(config, attr))
     app = SimpleNamespace(audio=FakeAudio(), weather=FakeWeather(), light=FakeLight())
     return app, {setting.id: setting for setting in build_settings(app)}
@@ -100,3 +100,11 @@ def test_weather_row_cycles_the_weather(settings):
 def test_back_row_has_no_value(settings):
     _, rows = settings
     assert rows["back"].text == "Back"
+
+
+def test_3d_sound_toggle_flips_the_config_value(settings):
+    _, rows = settings
+    config.SOUND_3D = True
+    assert rows["sound3d"].text == "3D sound: ON"
+    rows["sound3d"].step(1)
+    assert config.SOUND_3D is False and rows["sound3d"].text == "3D sound: OFF"

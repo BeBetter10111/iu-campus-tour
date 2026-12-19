@@ -54,6 +54,7 @@ def build_settings(app):
         slider("master", "Master volume", "AUDIO_VOLUME", *VOLUME_RANGE, _percent),
         slider("ambience", "Ambience volume", "AMBIENCE_VOLUME", *VOLUME_RANGE, _percent),
         slider("effects", "Effects volume", "SFX_VOLUME", *VOLUME_RANGE, _percent),
+        config_toggle("sound3d", "3D sound", "SOUND_3D"),
         slider("sensitivity", "Mouse sensitivity", "MOUSE_SENSITIVITY", *SENSITIVITY_RANGE,
                lambda value: f"{value:.2f}"),
         slider("fov", "Field of view", "FOV", *FOV_RANGE, lambda value: f"{value:.0f}°"),

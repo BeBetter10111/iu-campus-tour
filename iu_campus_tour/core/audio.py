@@ -4,12 +4,14 @@ import numpy as np
 import pygame
 
 import config
+from core.acoustics import occlusion
 from sound import library
 
-LOOPS = ("rain", "storm", "wind", "birds", "crickets", "car")
+LOOPS = ("rain", "storm", "wind", "birds", "crickets", "car", "car_muffled")
 MIXER_RATE = 44100
 MIXER_CHANNELS = 2
-ONE_SHOT_CHANNELS = 16
+# Echoes and room tails play alongside each world sound, so there are channels to spare.
+ONE_SHOT_CHANNELS = 24
 MIXER_BUFFER = 512
 # How fast loop volumes follow their targets (1/s), so weather and dusk fade in smoothly.
 VOLUME_EASE = 0.8
@@ -22,6 +24,10 @@ UI_SOUNDS = {"click", "blip", "chime"}
 CAR_HEAR_DISTANCE = 40.0
 # Pedestrians slower than this (m/s) are standing, and make no steps.
 PED_MIN_SPEED = 0.2
+# Below this enclosure a spot is open enough that no room tail plays.
+MIN_ENCLOSURE = 0.05
+# Echoes and tails quieter than this are skipped, so faint far steps don't use up channels.
+MIN_REFLECTION_VOLUME = 0.02
 
 
 def ambience_targets(weather, light):
@@ -56,6 +62,23 @@ def listener_pan(dx, dz, right_x, right_z):
     return float(np.clip((dx * right_x + dz * right_z) / length, -1.0, 1.0))
 
 
+# (pan, gain) of a sound (dx, dz) away: panned to its side, and quieter the further behind it is.
+def spatial_gains(dx, dz, right_x, right_z):
+    pan = listener_pan(dx, dz, right_x, right_z)
+    length = math.hypot(dx, dz)
+    if length < 1e-6:
+        return pan, 1.0
+    # The listener faces (right_z, -right_x): its right vector turned a quarter left.
+    ahead = (dx * right_z - dz * right_x) / length
+    return pan, 1.0 - (1.0 - config.SOUND_BEHIND_GAIN) * max(0.0, -ahead)
+
+
+# Left and right volumes for a loop: equal power, and the same total loudness as unpanned at centre.
+def _stereo(gain, pan):
+    angle = (pan + 1.0) * math.pi / 4
+    return min(1.0, gain * math.sqrt(2.0) * math.cos(angle)), min(1.0, gain * math.sqrt(2.0) * math.sin(angle))
+
+
 class Audio:
 
     def __init__(self, enabled=None, rng=None):
@@ -65,6 +88,12 @@ class Audio:
         self.sounds = {}
         self.loop_channels = {}
         self.levels = dict.fromkeys(LOOPS, 0.0)
+        self.loop_pans = dict.fromkeys(LOOPS, 0.0)
+        # Where the listener is and which way is right, and the walls around them (or None).
+        self.listener_xz, self.right_xz = (0.0, 0.0), (1.0, 0.0)
+        self.surroundings = None
+        # [seconds left, name, volume, pan] of echoes still to play.
+        self._echo_queue = []
         self._strikes_seen = None
         self._thunder_queue = []
         self._stride = 0.0
@@ -143,21 +172,51 @@ class Audio:
         else:
             channel.set_volume(gain)
 
-    # car_distance: metres to the nearest moving car, or None when there is none.
-    def update(self, dt, weather, light, car_distance=None):
+    def set_listener(self, xz, right_xz, surroundings=None):
+        self.listener_xz, self.right_xz = (float(xz[0]), float(xz[1])), (float(right_xz[0]), float(right_xz[1]))
+        self.surroundings = surroundings
+
+    @property
+    def _spatial(self):
+        return config.SOUND_3D and self.surroundings is not None
+
+    # car_distance: metres to the nearest moving car, or None when there is none; car_xz: where it
+    # is, or None when it is the player's own car.
+    def update(self, dt, weather, light, car_distance=None, car_xz=None):
+        self._update_echoes(dt)
         if not self.enabled:
             return
         ease = min(1.0, VOLUME_EASE * dt)
         targets = ambience_targets(weather, light)
-        targets["car"] = car_level(car_distance)
+        targets.update(self._car_targets(car_distance, car_xz))
         for name, target in targets.items():
             self.levels[name] += (target - self.levels[name]) * ease
         self._apply_levels()
         self._update_thunder(dt, weather)
 
+    # Engine volume split between the clear and the muffled loop, and its pan toward the car.
+    def _car_targets(self, distance, car_xz):
+        level = car_level(distance)
+        if not self._spatial or car_xz is None:
+            self.loop_pans["car"] = self.loop_pans["car_muffled"] = 0.0
+            return {"car": level, "car_muffled": 0.0}
+        dx, dz = car_xz[0] - self.listener_xz[0], car_xz[1] - self.listener_xz[1]
+        pan, gain = spatial_gains(dx, dz, *self.right_xz)
+        self.loop_pans["car"] = self.loop_pans["car_muffled"] = pan
+        blocked = occlusion(self.surroundings.walls, self.listener_xz, car_xz)
+        if "car_muffled" not in self.loop_channels:
+            return {"car": level * gain * (1.0 - blocked * (1.0 - config.SOUND_OCCLUDED_GAIN)), "car_muffled": 0.0}
+        return {"car": level * gain * (1.0 - blocked),
+                "car_muffled": level * gain * blocked * config.SOUND_OCCLUDED_GAIN}
+
     def _apply_levels(self):
         for name, channel in self.loop_channels.items():
-            channel.set_volume(self.levels[name] * config.AMBIENCE_VOLUME * self.master)
+            volume = self.levels[name] * config.AMBIENCE_VOLUME * self.master
+            pan = self.loop_pans.get(name, 0.0)
+            if pan:
+                channel.set_volume(*_stereo(volume, pan))
+            else:
+                channel.set_volume(volume)
 
     def _update_thunder(self, dt, weather):
         strikes = weather.strikes
@@ -171,7 +230,57 @@ class Audio:
             item[0] -= dt
             if item[0] <= 0.0:
                 self.play("thunder", item[1])
+                if self._spatial and self.surroundings.enclosure > MIN_ENCLOSURE:
+                    self.play("thunder_wet", item[1] * config.REVERB_MAX_WET * self.surroundings.enclosure)
         self._thunder_queue = [item for item in self._thunder_queue if item[0] > 0.0]
+
+    # A sound in the world: at source_xz, or None for the listener's own sounds (steps, jumps, the
+    # driven car). With 3D sound on, a building in the way muffles it, the nearest walls echo it
+    # and an enclosed spot adds a room tail.
+    def play_at(self, name, volume=1.0, source_xz=None):
+        pan, direct = 0.0, volume
+        lx, lz = self.listener_xz
+        if source_xz is not None:
+            dx, dz = source_xz[0] - lx, source_xz[1] - lz
+            pan, gain = spatial_gains(dx, dz, *self.right_xz)
+            if config.SOUND_3D:
+                volume = direct = volume * gain
+        played = name
+        if self._spatial and source_xz is not None and occlusion(self.surroundings.walls, (lx, lz), source_xz):
+            direct *= config.SOUND_OCCLUDED_GAIN
+            played = name + "_muffled" if name + "_muffled" in self.sounds else name
+        if pan:
+            self.play(played, direct, pan)
+        else:
+            self.play(played, direct)
+        if self._spatial:
+            self._queue_echoes(name, volume, source_xz)
+            enclosure = self.surroundings.enclosure
+            wet = volume * config.REVERB_MAX_WET * enclosure
+            if enclosure > MIN_ENCLOSURE and wet >= MIN_REFLECTION_VOLUME and name + "_wet" in self.sounds:
+                self.play(name + "_wet", wet, pan)
+
+    def _queue_echoes(self, name, volume, source_xz):
+        echo = name + "_muffled" if name + "_muffled" in self.sounds else name
+        lx, lz = self.listener_xz
+        for delay, gain, (wx, wz), distance in self.surroundings.taps:
+            if source_xz is not None:
+                # Extra path: source -> wall -> listener, against the straight line.
+                px, pz = lx + wx * distance, lz + wz * distance
+                direct = math.hypot(source_xz[0] - lx, source_xz[1] - lz)
+                delay = (math.hypot(source_xz[0] - px, source_xz[1] - pz) + distance - direct) \
+                    / config.SPEED_OF_SOUND
+                if delay < config.ECHO_MIN_DELAY:
+                    continue
+            if volume * gain >= MIN_REFLECTION_VOLUME:
+                self._echo_queue.append([delay, echo, volume * gain, listener_pan(wx, wz, *self.right_xz)])
+
+    def _update_echoes(self, dt):
+        for item in self._echo_queue:
+            item[0] -= dt
+            if item[0] <= 0.0:
+                self.play(item[1], item[2], item[3])
+        self._echo_queue = [item for item in self._echo_queue if item[0] > 0.0]
 
     # moved: horizontal metres covered this frame; surface_fn() -> "road", "grass" or "snow",
     # asked only when a step sounds.
@@ -184,7 +293,7 @@ class Audio:
         while self._stride >= stride:
             self._stride -= stride
             surface = surface_fn() if surface_fn else "road"
-            self.play(self._pick_step(self.step_names.get(surface) or self.step_names["road"]))
+            self.play_at(self._pick_step(self.step_names.get(surface) or self.step_names["road"]))
 
     # Never the same recording twice in a row (tracked separately for the player and pedestrians).
     def _pick_step(self, names, last_attr="_last_step"):
@@ -194,8 +303,10 @@ class Audio:
         return pick
 
     # Steps of the nearest walking pedestrians, quieter with distance and panned toward them.
+    # Also sets the listener for play_at.
     # right_xz: the listener's right vector on the ground; surface_fn(x, z) -> step surface.
     def ped_footsteps(self, dt, agents, listener_xz, right_xz, surface_fn=None):
+        self.set_listener(listener_xz, right_xz, self.surroundings)
         lx, lz = listener_xz
         walkers = []
         for agent in agents:
@@ -219,8 +330,7 @@ class Audio:
                 stride %= config.PED_STEP_LENGTH
                 surface = surface_fn(agent.x, agent.z) if surface_fn else "road"
                 names = self.step_names.get(surface) or self.step_names["road"]
-                pan = listener_pan(agent.x - lx, agent.z - lz, *right_xz)
-                self.play(self._pick_step(names, "_last_ped_step"),
-                          config.PED_STEP_VOLUME * ped_level(distance), pan)
+                self.play_at(self._pick_step(names, "_last_ped_step"),
+                             config.PED_STEP_VOLUME * ped_level(distance), (agent.x, agent.z))
             strides[key] = stride
         self._ped_strides = strides
