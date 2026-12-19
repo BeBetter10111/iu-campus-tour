@@ -26,13 +26,15 @@ class ParkedCar:
 
     def __init__(self, x, z, yaw, variant, obj):
         self.x, self.z, self.yaw, self.variant, self.obj = x, z, yaw, variant, obj
+        # Body lean in degrees while driven: pitch nose down, roll towards the car's right side.
+        self.pitch = self.roll = 0.0
         # Set once the player has driven it: it may now stand on a road, where traffic must see it.
         self.moved = False
         self.pose()
 
     def pose(self):
         if self.obj is not None:
-            self.obj.set_pose(self.x, CAR_Y, self.z, -math.degrees(self.yaw))
+            self.obj.set_pose(self.x, CAR_Y, self.z, -math.degrees(self.yaw), self.roll, -self.pitch)
 
     def circles(self):
         return car_circles(self.x, self.z, self.yaw)
@@ -79,12 +81,16 @@ class ParkedCars:
         car.moved = True
         self._changed = True
 
-    def set_driven_pose(self, x, z, yaw):
+    def set_driven_pose(self, x, z, yaw, pitch=0.0, roll=0.0):
         car = self.driven
-        car.x, car.z, car.yaw = x, z, yaw
+        car.x, car.z, car.yaw, car.pitch, car.roll = x, z, yaw, pitch, roll
         car.pose()
 
     def park(self):
+        car = self.driven
+        if car is not None and (car.pitch or car.roll):
+            car.pitch = car.roll = 0.0
+            car.pose()
         self.driven = None
         self._changed = True
 

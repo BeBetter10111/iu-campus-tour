@@ -92,14 +92,18 @@ class DynamicObject:
         self.normal_matrix = np.identity(3, dtype=np.float32)
         self.visible = True
 
-    # Same result as translate @ rotate_y(yaw) @ rotate_x(roll), written out to skip small numpy products.
-    def set_pose(self, x, y, z, yaw_deg, roll_deg=0.0):
+    # Same result as translate @ rotate_y(yaw) @ rotate_z(pitch) @ rotate_x(roll), written out to skip
+    # small numpy products.
+    def set_pose(self, x, y, z, yaw_deg, roll_deg=0.0, pitch_deg=0.0):
         yaw = math.radians(yaw_deg)
         c, s = math.cos(yaw), math.sin(yaw)
-        if roll_deg:
-            roll = math.radians(roll_deg)
+        if roll_deg or pitch_deg:
+            roll, pitch = math.radians(roll_deg), math.radians(pitch_deg)
             cr, sr = math.cos(roll), math.sin(roll)
-            rows = ((c, s * sr, s * cr), (0.0, cr, -sr), (-s, c * sr, c * cr))
+            cp, sp = math.cos(pitch), math.sin(pitch)
+            rows = ((c * cp, s * sr - c * sp * cr, c * sp * sr + s * cr),
+                    (sp, cp * cr, -cp * sr),
+                    (-s * cp, s * sp * cr + c * sr, c * cr - s * sp * sr))
         else:
             rows = ((c, 0.0, s), (0.0, 1.0, 0.0), (-s, 0.0, c))
         (r00, r01, r02), (r10, r11, r12), (r20, r21, r22) = rows

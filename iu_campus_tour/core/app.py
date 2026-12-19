@@ -40,11 +40,14 @@ BRAKE_SOUND_SPEED = 5.0
 HIT_SOUND_SPEED = 1.0
 # How close (metres) a hit circle's centre must be to a pedestrian to count as them.
 HIT_MATCH_DISTANCE = 0.05
+# A slide wider than this (radians) screeches; it must straighten below half of it to screech again.
+SLIDE_SOUND_SLIP = 0.12
 
 
 class App:
     audio = None
     driver = None
+    sliding = False
     menu_page = "main"
 
     def __init__(self):
@@ -355,6 +358,7 @@ class App:
         self.camera.fly_mode = False
         self.player.jump_velocity = 0.0
         self.driver = CarDriver(car.x, car.z, car.yaw, self.ground_at)
+        self.sliding = False
         self.driver.seat_camera(self.camera)
         self.car_camera.snap()
         self._toast("Driving: W/S speed, A/D steer, SPACE brake, V view, F get out")
@@ -385,9 +389,16 @@ class App:
         impact = driver.update(keys, mouse_delta, dt, self.collision, self.scene.circles())
         if impact > HIT_SOUND_SPEED and self._hit_pedestrian(driver.hit):
             self._sfx("car_hit")
+        elif driver.last_damage > 0.0:
+            self._sfx("car_hit")
+            self._toast(f"Car damaged: {driver.health_percent}%")
         elif impact > BUMP_SOUND_SPEED:
             self._sfx("land")
-        parked.set_driven_pose(driver.x, driver.z, driver.yaw)
+        slip = abs(driver.slip)
+        if slip > SLIDE_SOUND_SLIP and not self.sliding:
+            self._sfx("brake")
+        self.sliding = slip > SLIDE_SOUND_SLIP / 2 if self.sliding else slip > SLIDE_SOUND_SLIP
+        parked.set_driven_pose(driver.x, driver.z, driver.yaw, driver.pitch, driver.roll)
         parked.set_driven_visible(not driver.seat_view)
         driver.seat_camera(self.camera)
         if not driver.seat_view:
@@ -517,7 +528,12 @@ class App:
             f"Glass reflections: {'ON' if renderer.reflections_on else 'OFF'}",
             f"Debug: {renderer.debug_name}    Weather: {self.weather.label}",
             f"Time: {self.light.clock} ({'real' if self.light.real_clock else 'fast'})",
-        ] + ([f"Driving: {self.driver.km_h:.0f} km/h"] if self.driver is not None else [])
+        ] + ([self._driving_line()] if self.driver is not None else [])
+
+    def _driving_line(self):
+        driver = self.driver
+        return (f"Driving: {driver.km_h:.0f} km/h  Gear {driver.gear_text}  {driver.rpm:.0f} rpm  "
+                f"Car {driver.health_percent}%")
 
     def _render(self):
         view = self._chase_view or self.camera

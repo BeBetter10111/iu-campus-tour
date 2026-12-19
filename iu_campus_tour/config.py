@@ -115,15 +115,51 @@ AVATAR_TURN_RATE = 540.0
 # Driving a car (Free mode, F to get in/out). Speeds in m/s, rates per second, angles in radians.
 CAR_MAX_SPEED = 14.0
 CAR_REVERSE_SPEED = 4.0
-CAR_ACCEL = 4.5
+# Peak drive in first gear (and in reverse); higher gears pull less, see CAR_GEAR_PULL.
+CAR_ACCEL = 6.0
 CAR_BRAKE = 9.0
 CAR_HANDBRAKE = 14.0
-CAR_DRAG = 0.35
+CAR_DRAG = 0.2
 CAR_WHEELBASE = 2.6
 CAR_MAX_STEER = 0.6
 # Steering lock left at top speed, as a fraction of CAR_MAX_STEER.
 CAR_STEER_AT_SPEED = 0.35
 CAR_STEER_RATE = 2.5
+# Automatic gearbox. Short campus gearing, so all five gears fit under CAR_MAX_SPEED.
+CAR_GEAR_RATIOS = (3.4, 2.1, 1.45, 1.1, 0.87)
+CAR_FINAL_DRIVE = 12.5
+CAR_WHEEL_RADIUS = 0.31
+CAR_IDLE_RPM = 900.0
+CAR_PEAK_TORQUE_RPM = 3200.0
+CAR_REDLINE_RPM = 6500.0
+CAR_SHIFT_UP_RPM = 5000.0
+CAR_SHIFT_DOWN_RPM = 2200.0
+# Seconds without drive while the gearbox changes gear.
+CAR_SHIFT_TIME = 0.25
+# How much drive falls in the higher gears: drive ~ (ratio / first ratio) ** this.
+CAR_GEAR_PULL = 0.5
+# Suspension: body pitch and roll on a damped spring (stiffness 1/s², damping 1/s).
+CAR_PITCH_STIFFNESS = 60.0
+CAR_ROLL_STIFFNESS = 45.0
+CAR_SUSPENSION_DAMPING = 9.0
+# Degrees of lean per g of braking/acceleration and of cornering, and the most it ever leans.
+CAR_PITCH_PER_G = 3.0
+CAR_ROLL_PER_G = 4.0
+CAR_MAX_LEAN = 5.0
+# Tyre grip: sideways acceleration (m/s²) before the car pushes wide.
+CAR_GRIP = 7.5
+# Share of grip left with the handbrake on, so the rear steps out.
+CAR_HANDBRAKE_GRIP = 0.5
+# Biggest slide angle (radians), and how fast a slide straightens out (1/s).
+CAR_MAX_SLIP = 0.8
+CAR_SLIP_RECOVERY = 2.0
+# Damage: hits slower than CAR_DAMAGE_SPEED (m/s) do nothing; faster ones take CAR_DAMAGE_PER_MS
+# of health per m/s over it. A wrecked car keeps CAR_DAMAGED_TOP_SPEED of its top speed and pulls
+# CAR_DAMAGED_PULL radians to one side.
+CAR_DAMAGE_SPEED = 3.0
+CAR_DAMAGE_PER_MS = 0.04
+CAR_DAMAGED_TOP_SPEED = 0.55
+CAR_DAMAGED_PULL = 0.06
 # Share of the speed kept (backwards) after hitting something.
 CAR_BUMP = 0.2
 # How close (metres from the car's outline) the player must be to get in.
