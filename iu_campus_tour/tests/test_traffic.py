@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import config
 from scene import traffic as T
+from scene.road_cleanup import find_crossings
 from scene.collision import CollisionWorld
 from scene.geometry2d import rings_to_edges, point_in_edges
 from scene.scene import Scene, WorldTick
@@ -569,3 +570,57 @@ def test_agents_off_the_map_overnight_do_not_also_arrive_through_a_gate():
     ts.set_open(False)
     ts.set_open(True)
     assert car not in ts.arrivals and len(ts.edge_queue) == 1
+
+
+# A tertiary road along x, crossed by a footway along z at x=0.
+CROSSWALK_ROADS = [{"kind": "tertiary", "points": [[-100, 0], [100, 0]]},
+                   {"kind": "footway", "points": [[0, -20], [0, 20]]}]
+
+
+def _crosswalk_pair(ped_z, car_x, car_speed):
+    rng = np.random.default_rng(0)
+    cg = T.usable_graph(CROSSWALK_ROADS, T.CAR_KINDS, [])
+    pg = T.usable_graph(CROSSWALK_ROADS, T.PED_KINDS, [])
+    ped = T.Agent("ped", pg, rng, (0.0, -20.0), (0.0, 20.0), 1.3, 0.5, 0.3, 0.0, 1.8, 0)
+    ped.widths = T.edge_widths(CROSSWALK_ROADS, T.PED_KINDS)
+    ped._set_edge((0.0, -20.0), (0.0, 20.0))
+    ped.s = ped_z + 20.0
+    ped.x, ped.z = ped._target()
+    ped.yaw = ped._heading
+    car = T.Agent("car", cg, rng, (-100.0, 0.0), (100.0, 0.0), 5.5, 1.6, 1.0, 4.2, 1.5, 0)
+    car.s = car_x + 100.0
+    car.x, car.z = car._target()
+    car.yaw, car.speed = car._heading, car_speed
+    ts = T.TrafficSystem([car, ped], [])
+    ts.crosswalks = find_crossings(CROSSWALK_ROADS, T.ROAD_WIDTH, T.CAR_KINDS, T.PED_KINDS)
+    ts.crosswalks_on = T.crosswalks_on_edges(ts.crosswalks, cg)
+    return ts, car, ped
+
+
+def test_car_stops_before_a_crosswalk_while_someone_is_on_it():
+    ts, car, ped = _crosswalk_pair(ped_z=-4.0, car_x=-25.0, car_speed=5.5)
+    assert len(ts.crosswalks) == 1
+    half_width, half_len = ts.crosswalks[0]["half_width"], ts.crosswalks[0]["half_len"]
+    stopped = False
+    # Until the walker is across (they turn back at the footway's far end later).
+    for _ in range(600):
+        if ped.z >= half_width:
+            break
+        ts.update(0.05)
+        assert car.x + car.length / 2 < -half_len + 0.2
+        stopped = stopped or car.speed < 0.2
+    for _ in range(200):
+        ts.update(0.05)
+    assert stopped and ped.z >= half_width and car.x > 20.0
+
+
+def test_walker_waits_at_the_kerb_for_a_car_too_close_to_stop():
+    ts, car, ped = _crosswalk_pair(ped_z=-6.0, car_x=-6.0, car_speed=5.5)
+    half_width, half_len = ts.crosswalks[0]["half_width"], ts.crosswalks[0]["half_len"]
+    waited = False
+    for _ in range(400):
+        ts.update(0.05)
+        if car.x - car.length / 2 < half_len:
+            assert ped.z < -half_width + 0.1
+            waited = waited or ped.speed < 0.1
+    assert waited and ped.z > half_width

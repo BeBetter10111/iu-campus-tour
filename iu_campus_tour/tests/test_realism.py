@@ -50,16 +50,33 @@ STREET = {"kind": "tertiary", "points": [[-50, 0], [50, 0]]}
 
 def test_crossing_where_footway_crosses_street():
     walk = {"kind": "footway", "points": [[0, -20], [0, 20]]}
-    quads = find_crossings([STREET, walk], WIDTHS, {"tertiary"}, {"footway"})
-    assert len(quads) == 1
-    xs = [c[0] for c in quads[0]]
-    zs = [c[1] for c in quads[0]]
+    crossings = find_crossings([STREET, walk], WIDTHS, {"tertiary"}, {"footway"})
+    assert len(crossings) == 1
+    quad = crossings[0]["quad"]
+    xs = [c[0] for c in quad]
+    zs = [c[1] for c in quad]
     assert max(zs) - min(zs) < 8.0 and max(xs) - min(xs) == 3.0
+    assert crossings[0]["at"] == (0.0, 0.0) and crossings[0]["half_width"] == 4.0
 
 
 def test_no_crossing_for_footway_ending_at_street():
     walk = {"kind": "footway", "points": [[0, -20], [0, 0]]}
     assert find_crossings([STREET, walk], WIDTHS, {"tertiary"}, {"footway"}) == []
+
+
+def test_crossing_where_two_footways_meet_at_a_street_node():
+    south = {"kind": "footway", "points": [[10, -20], [10, 0]]}
+    north = {"kind": "footway", "points": [[10, 0], [10, 20]]}
+    street = {"kind": "tertiary", "points": [[-50, 0], [10, 0], [50, 0]]}
+    crossings = find_crossings([street, south, north], WIDTHS, {"tertiary"}, {"footway"})
+    assert [c["at"] for c in crossings] == [(10.0, 0.0)]
+
+
+def test_no_crossing_where_walkers_on_a_service_road_meet_another():
+    lane = {"kind": "service", "points": [[0, -20], [0, 20]]}
+    other = {"kind": "service", "points": [[-20, 0], [20, 0]]}
+    widths = {"service": 5.5}
+    assert find_crossings([lane, other], widths, {"service"}, {"service", "footway"}) == []
 
 
 def _tour(clear=None):

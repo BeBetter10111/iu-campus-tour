@@ -12,17 +12,17 @@ from graphics.procedural_textures import (facade_texture, window_layout, ground_
                                           vegetation_textures,
                                           FLOOR_H, TILE_W, GRASS_TILE, ASPHALT_TILE, PAVING_TILE,
                                           CONCRETE_TILE, MARKED_TILE, GRAVEL_TILE)
-from graphics.roads import polyline_strip, polygon_flat, merge_meshes
+from graphics.roads import polyline_strip, polygon_flat, merge_meshes, quad_flat
 from graphics.stairs import Stair, stairs_mesh
 from graphics.vegetation import build_plants
 from scene.data import load_json
 from scene.airplane import Airplane
 from scene.geometry2d import rings_to_edges, circle_hits_rings
 from scene.landscape import Constraints, generate_vegetation
-from scene.road_cleanup import apply_road_edits, clip_roads_to_buildings
+from scene.road_cleanup import apply_road_edits, clip_roads_to_buildings, find_crossings
 from scene.scene import Scene, SceneObject
 from scene.street_lamps import add_street_lamps, place_lamps
-from scene.traffic import roof_columns
+from scene.traffic import PED_KINDS, roof_columns
 
 DATA_DIR = config.DATA_DIR
 ROAD_Y = 0.030
@@ -47,6 +47,8 @@ VEHICLE_KINDS = {"tertiary", "tertiary_link", "residential", "unclassified", "se
 # Every road or footpath crossing the boundary is a gate; bus platforms are not paths.
 GATE_KINDS = set(ROAD_WIDTHS) - {"platform"}
 
+# Above car roads and their 0-0.002 jitter.
+CROSSWALK_Y = ROAD_Y + 0.004
 PARKING_Y = 0.026
 ASPHALT_AREA_Y = 0.028
 PAVED_Y = 0.070
@@ -206,6 +208,9 @@ def add_ground_layers(scene, data, bounds, styles=None, extra_concrete=(), extra
         dy = 0.001 * (k % 3)
         closed = len(pts) > 3 and pts[0] == pts[-1]
         add(tex_kind, polyline_strip(pts, width, y + dy, tile, full_width=full_width, closed=closed))
+    widths = {kind: style[1] for kind, style in styles.items()}
+    for crossing in find_crossings(roads, widths, VEHICLE_KINDS, PED_KINDS):
+        add("crossing", quad_flat(crossing["quad"], CROSSWALK_Y), counted=False)
 
     osm_parking = [pk["ring"] for pk in data.get("parking", []) if _inside(pk["ring"], bounds)]
     for ring in osm_parking + list(extra_concrete):

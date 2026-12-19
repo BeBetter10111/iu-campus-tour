@@ -7,6 +7,7 @@ import numpy as np
 from graphics.mesh import _BOX_FACES
 from graphics.roads import merge_meshes
 from scene.geometry2d import point_in_edges, dist_to_edges, circle_hits_rings, rings_to_edges
+from scene.road_cleanup import find_crossings
 from scene.tour_route import _key, build_graph, shortest_path
 from scene.traffic_signals import (COMMIT_DIST, SIGNAL_BRAKE, SIGNAL_LOOKAHEAD, SIGNAL_MAX, STOP_BACK,
                                    place_signals)
@@ -68,6 +69,8 @@ JUNCTION_APPROACH = 25.0
 JUNCTION_BOX = 7.0
 JUNCTION_YIELD_RANGE = 20.0
 JUNCTION_MAX_WAIT = 8.0
+# Same as JUNCTION_APPROACH, so the route _yield_pass planned ahead already covers it.
+CROSSWALK_LOOKAHEAD = JUNCTION_APPROACH
 # Map junctions closer than this (metres) work as one: a car crossing either holds both.
 JUNCTION_CLUSTER = 10.0
 # A leg counts as "on the right" when its direction and the car's right vector agree this much.
@@ -87,6 +90,14 @@ GRANT_KEEP_SPEED = 0.2
 # Consecutive edges this far apart (cosine) make a U-turn.
 U_TURN_DOT = -0.8
 PED_CROSSING_SPEEDUP = 1.8
+# Crosswalks (metres): cars stop CROSSWALK_STOP_GAP short of the stripes while someone is on them or
+# about to step on; a walker is about to step on within KERB_REACH of the kerb, heading for the road.
+# A car edge passing within CROSSWALK_EDGE_SNAP of a crosswalk's centre point runs over it.
+CROSSWALK_STOP_GAP = 1.0
+KERB_REACH = 3.0
+# A waiting walker aims to stop this far (metres) short of the kerb, to leave room to slow down.
+KERB_STOP_GAP = 0.3
+CROSSWALK_EDGE_SNAP = 0.5
 EXIT_SPEEDUP = 2.0
 
 # Agents plan routes to random destinations at least this far (metres) from where they plan.
@@ -1124,6 +1135,9 @@ class TrafficSystem:
         self.trees = np.asarray(trees if trees is not None else [], np.float32).reshape(-1, 3)
         self.cars = [a for a in agents if a.kind == "car"]
         self.campus_edges = campus_edges
+        # Crosswalk records from find_crossings, and (a, b) car edge -> [(crosswalk, distance along it)].
+        self.crosswalks = []
+        self.crosswalks_on = {}
         self.closed = False
         self.closing = False
         self._closed_blockers = None
@@ -1590,9 +1604,66 @@ class TrafficSystem:
             if node not in car.granted and not free(car):
                 stop(car, dist)
 
+    # Cars ahead of each crosswalk: [(car, distance to its stop line, committed)]. Committed: on the
+    # stripes already, or moving too fast to stop at the line.
+    def _cars_at_crosswalks(self):
+        ahead = defaultdict(list)
+        for car in self.cars:
+            if car.hidden:
+                continue
+            for prev, node, dist in car._upcoming(CROSSWALK_LOOKAHEAD):
+                edge_len = math.hypot(node[0] - prev[0], node[1] - prev[1])
+                for crossing, s in self.crosswalks_on.get((prev, node), ()):
+                    d = dist - (edge_len - s)
+                    reach = crossing["half_len"] + car.length / 2
+                    if not -reach < d < CROSSWALK_LOOKAHEAD:
+                        continue
+                    to_line = d - reach - CROSSWALK_STOP_GAP
+                    on_it = d < reach
+                    committed = on_it or (car.speed > 0.5 and to_line < car.speed ** 2 / (2.0 * SIGNAL_BRAKE))
+                    ahead[id(crossing)].append((car, to_line, committed))
+                if dist > CROSSWALK_LOOKAHEAD:
+                    break
+        return ahead
+
+    # Cars stop for walkers on or about to step onto a crosswalk; walkers wait at the kerb for a car
+    # that cannot stop in time.
+    def _crosswalk_pass(self):
+        peds = [a for a in self.agents if a.kind == "ped" and not a.hidden]
+        for ped in peds:
+            ped.yield_limit = None
+        if not self.crosswalks:
+            return
+        ahead = self._cars_at_crosswalks()
+        at = np.array([c["at"] for c in self.crosswalks])
+        along_dir = np.array([c["dir"] for c in self.crosswalks])
+        half_width = np.array([c["half_width"] for c in self.crosswalks])[:, None]
+        half_len = np.array([c["half_len"] for c in self.crosswalks])[:, None]
+        walkers = np.array([(p.x, p.z, p._dir[0], p._dir[1]) for p in peds]).reshape(-1, 4)
+        # Rows are crosswalks, columns walkers, in each crosswalk's frame: along the road and across it.
+        dx, dz = walkers[None, :, 0] - at[:, 0:1], walkers[None, :, 1] - at[:, 1:2]
+        ux, uz = along_dir[:, 0:1], along_dir[:, 1:2]
+        along, across = dx * ux + dz * uz, dx * -uz + dz * ux
+        heading_across = walkers[None, :, 2] * -uz + walkers[None, :, 3] * ux
+        on_it = (np.abs(across) < half_width) & (np.abs(along) < half_len + 0.5)
+        toward_road = -heading_across * np.where(across > 0.0, 1.0, -1.0) > 0.5
+        at_kerb = ((np.abs(along) < half_len + 1.5) & (np.abs(across) >= half_width)
+                   & (np.abs(across) < half_width + KERB_REACH) & toward_road)
+        kerb = np.maximum(0.0, np.abs(across) - half_width - KERB_STOP_GAP)
+        for k in np.nonzero((on_it | at_kerb).any(axis=1))[0]:
+            cars = ahead.get(id(self.crosswalks[k]), ())
+            if any(committed for _, _, committed in cars):
+                for j in np.nonzero(at_kerb[k])[0]:
+                    ped, limit = peds[j], float(kerb[k, j])
+                    ped.yield_limit = limit if ped.yield_limit is None else min(ped.yield_limit, limit)
+            for car, to_line, committed in cars:
+                if not committed:
+                    car.yield_limit = to_line if car.yield_limit is None else min(car.yield_limit, to_line)
+
     def _step(self, dt, player_xz, player_circles=None):
         self.time += dt
         self._yield_pass()
+        self._crosswalk_pass()
         for signal in self.signals:
             signal.update(dt)
         self._update_arrivals(dt, player_xz)
@@ -1684,6 +1755,24 @@ def edge_widths(roads, kinds, widths=None):
     return out
 
 
+# (a, b) car edge -> [(crosswalk, distance along a -> b to its centre)] for the edges it lies on.
+def crosswalks_on_edges(crosswalks, graph):
+    out = defaultdict(list)
+    for crossing in crosswalks:
+        px, pz = crossing["at"]
+        for a, neighbours in graph.items():
+            for b in neighbours:
+                dx, dz = b[0] - a[0], b[1] - a[1]
+                length = math.hypot(dx, dz)
+                if length < 1e-9:
+                    continue
+                s = ((px - a[0]) * dx + (pz - a[1]) * dz) / length
+                side = abs((px - a[0]) * dz - (pz - a[1]) * dx) / length
+                if -1e-6 <= s <= length + 1e-6 and side < CROSSWALK_EDGE_SNAP:
+                    out[(a, b)].append((crossing, s))
+    return dict(out)
+
+
 def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, trees=None, road_widths=None):
     cfg = {**DEFAULTS, **(cfg or {})}
     rng = np.random.default_rng(cfg.get("seed", seed))
@@ -1727,6 +1816,8 @@ def build_traffic(roads, blockers, cfg=None, avoid=(), seed=2024, bounds=None, t
         ped.half_width = 0.5 * widths.get((ped.node, ped.nxt), DEFAULT_PATH_WIDTH)
     signals = place_signals(car_graph, kind_of, int(cfg["signals_max"]), rng) if cfg["signals"] else []
     system = TrafficSystem(cars + peds, blockers, trees, signals=signals)
+    system.crosswalks = find_crossings(roads, width_of, CAR_KINDS, PED_KINDS)
+    system.crosswalks_on = crosswalks_on_edges(system.crosswalks, car_graph)
     system.kind_of = kind_of
     system._junctions = None
     return system
